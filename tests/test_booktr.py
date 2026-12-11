@@ -234,6 +234,18 @@ class RobustnessTests(unittest.TestCase):
             with self.assertRaises(ContextOverflow):
                 llm.chat([{"role": "user", "content": "x"}], 10)
 
+    def test_payload_overrides_server_sampling(self):
+        from unittest import mock
+        from booktr.llm import LLM
+        llm = LLM("http://localhost:1/v1/chat/completions")
+        resp = mock.Mock(status_code=200, text="")
+        resp.json.return_value = {"choices": [{"message": {"content": "[1] ok"}, "finish_reason": "stop"}]}
+        with mock.patch.object(llm.session, "post", return_value=resp) as post:
+            llm.chat([{"role": "user", "content": "x"}], 10)
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["repeat_penalty"], 1.0)
+        self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
+
     def test_harmonize_only_people(self):
         from booktr.glossary import harmonize
         terms = harmonize([

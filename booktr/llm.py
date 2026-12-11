@@ -47,6 +47,7 @@ class LLM:
             "messages": messages,
             "temperature": self.temperature if temperature is None else temperature,
             "top_p": self.top_p,
+            "repeat_penalty": config.REPEAT_PENALTY,
             "max_tokens": max_tokens,
             "stream": False,
             "chat_template_kwargs": {"enable_thinking": False},
