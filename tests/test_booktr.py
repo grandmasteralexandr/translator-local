@@ -374,12 +374,37 @@ class CheckTests(unittest.TestCase):
             out = self._translated(tmp)
             self._mutate(out, lambda ps: ps[0].addnext(copy.deepcopy(ps[0])))
             rep, _ = self._kinds(out)
-            self.assertTrue(any("лишние" in s for s in rep.structure), rep.structure)
+            self.assertEqual(len(rep.structure), 1, rep.structure)
+            self.assertIn("дубль", rep.structure[0])
+            self.assertEqual(rep.problems, [])  # остальные абзацы сопоставлены верно, ложных тревог нет
         with tempfile.TemporaryDirectory() as tmp:
             out = self._translated(tmp)
             self._mutate(out, lambda ps: ps[3].getparent().remove(ps[3]))
             rep, _ = self._kinds(out)
-            self.assertTrue(rep.structure)
+            self.assertEqual(len(rep.structure), 1, rep.structure)
+            self.assertIn("нет абзаца", rep.structure[0])
+            self.assertEqual(rep.problems, [])
+
+    def test_missing_and_duplicate_same_count(self):
+        """Пропуск в одном месте + дубль в другом: число абзацев совпадает, но проверка должна найти оба."""
+        import copy
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._translated(tmp)
+
+            def spoil(ps):
+                ps[3].addnext(copy.deepcopy(ps[3]))
+                ps[0].getparent().remove(ps[0])
+            self._mutate(out, spoil)
+            rep, _ = self._kinds(out)
+            text = " | ".join(rep.structure)
+            self.assertIn("нет абзаца", text)
+            self.assertIn("дубль", text)
+
+    def test_same_heading_twice_is_not_duplicate(self):
+        from booktr.check import check_pair
+        probs = check_pair(2, "THE LOST FLEET COURAGEOUS", "ПОТЕРЯННЫЙ ФЛОТ: ОТВАЖНЫЙ",
+                           "The Lost Fleet: Courageous", "ПОТЕРЯННЫЙ ФЛОТ: ОТВАЖНЫЙ", "latin", "cyr")
+        self.assertEqual(probs, [])
 
     def test_lost_footnote(self):
         with tempfile.TemporaryDirectory() as tmp:

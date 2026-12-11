@@ -76,6 +76,91 @@ def _visible(elem) -> str:
     return re.sub(r"[ \t\r\n]+", " ", "".join(elem.itertext())).strip()
 
 
+def _runs(idx: list[int]) -> list[tuple[int, int]]:
+    """[3,4,5,9] → [(3,5),(9,9)]"""
+    out = []
+    for i in idx:
+        if out and i == out[-1][1] + 1:
+            out[-1] = (out[-1][0], i)
+        else:
+            out.append((i, i))
+    return out
+
+
+def _similar(a: str, b: str) -> bool:
+    return difflib.SequenceMatcher(a=a.lower(), b=b.lower(), autojunk=False).quick_ratio() > 0.85 and \
+        difflib.SequenceMatcher(a=a.lower(), b=b.lower(), autojunk=False).ratio() > 0.85
+
+
+def _align(src_segs, dst_segs, src_text, dst_text):
+    """Выравнивание абзацев оригинала и перевода (как в методе Гейла–Чёрча).
+
+    Длина перевода пропорциональна длине оригинала, поэтому пара «абзац ↔ абзац» тем дешевле,
+    чем ближе отношение их длин к среднему по книге. Плюс штрафы за разный тип блока, разные числа
+    и разное число сносок. Пропуск или лишний абзац стоят фиксированный штраф. Динамическое
+    программирование в полосе вокруг диагонали — быстро даже для романа.
+    Возвращает (пары, пропущенные абзацы оригинала, лишние абзацы перевода).
+    """
+    import math
+    n, m = len(src_segs), len(dst_segs)
+    ratio = (sum(map(len, dst_text)) + 1) / (sum(map(len, src_text)) + 1)
+    sig_s = [_signature(s) for s in src_segs]
+    sig_d = [_signature(s) for s in dst_segs]
+    gap = 3.0
+    band = 30 + abs(n - m)
+    inf = float("inf")
+
+    def pair_cost(i, j):
+        c = abs(math.log((len(dst_text[j]) + 20) / (len(src_text[i]) * ratio + 20))) * 3
+        if sig_s[i][0] != sig_d[j][0]:
+            c += 3
+        if sig_s[i][1] != sig_d[j][1]:
+            c += 2
+        if sig_s[i][2] != sig_d[j][2]:
+            c += 1
+        return c
+
+    def in_band(i, j):
+        return abs(j - i * m / max(n, 1)) <= band
+
+    cost: dict[tuple[int, int], float] = {(0, 0): 0.0}
+    back: dict[tuple[int, int], str] = {}
+    for i in range(n + 1):
+        for j in range(m + 1):
+            if (i, j) == (0, 0) or not in_band(i, j):
+                continue
+            best, how = inf, ""
+            if i and j and (i - 1, j - 1) in cost:
+                c = cost[(i - 1, j - 1)] + pair_cost(i - 1, j - 1)
+                if c < best:
+                    best, how = c, "pair"
+            if i and (i - 1, j) in cost:
+                c = cost[(i - 1, j)] + gap
+                if c < best:
+                    best, how = c, "del"
+            if j and (i, j - 1) in cost:
+                c = cost[(i, j - 1)] + gap
+                if c < best:
+                    best, how = c, "ins"
+            if how:
+                cost[(i, j)], back[(i, j)] = best, how
+
+    pairs, deleted, inserted = [], [], []
+    i, j = n, m
+    while (i, j) != (0, 0):
+        how = back[(i, j)]
+        if how == "pair":
+            pairs.append((i - 1, j - 1))
+            i, j = i - 1, j - 1
+        elif how == "del":
+            deleted.append(i - 1)
+            i -= 1
+        else:
+            inserted.append(j - 1)
+            j -= 1
+    return pairs[::-1], deleted[::-1], inserted[::-1]
+
+
 def _count_elements(book) -> Counter:
     roots = []
     if hasattr(book, "trees"):
@@ -89,6 +174,11 @@ def _count_elements(book) -> Counter:
             if name in COUNTED:
                 c[name] += 1
     return c
+
+
+def _letters(text: str) -> str:
+    """Только буквы в нижнем регистре: «The Lost Fleet: Courageous» == «THE LOST FLEET COURAGEOUS»."""
+    return "".join(c for c in text.lower() if c.isalpha())
 
 
 def _name_like(text: str) -> bool:
@@ -108,7 +198,7 @@ def check_pair(i: int, s: str, d: str, prev_s: str | None, prev_d: str | None,
         return out
     if JUNK_RE.search(d):
         add("junk")
-    if prev_d is not None and d == prev_d and s != prev_s:
+    if prev_d is not None and d == prev_d and _letters(s) != _letters(prev_s or ""):
         add("duplicate")
     meaningful = len(s) >= 15 and not _name_like(s)
     if {src_script, dst_script} == {"cyr", "latin"}:
@@ -143,24 +233,18 @@ def check_books(src_path, dst_path) -> Report:
     dst_text = [_visible(s.elem) for s in dst_segs]
     rep.src_script, rep.dst_script = _script(src_text), _script(dst_text)
 
-    # Сопоставляем абзацы. При одинаковом числе — по порядку; иначе выравниваем по «подписям»
-    pairs: list[tuple[int, int]] = []
-    if len(src_segs) == len(dst_segs):
-        pairs = [(i, i) for i in range(len(src_segs))]
-    else:
-        sm = difflib.SequenceMatcher(a=[_signature(s) for s in src_segs],
-                                     b=[_signature(s) for s in dst_segs], autojunk=False)
-        for op, a1, a2, b1, b2 in sm.get_opcodes():
-            if op == "equal" or (op == "replace" and a2 - a1 == b2 - b1):
-                pairs.extend(zip(range(a1, a2), range(b1, b2)))
-            elif op == "delete":
-                rep.structure.append(f"в переводе нет абзацев {a1 + 1}–{a2} оригинала: «{src_text[a1][:80]}»")
-            elif op == "insert":
-                rep.structure.append(f"в переводе лишние абзацы {b1 + 1}–{b2} (после абзаца {a1} оригинала): "
-                                     f"«{dst_text[b1][:80]}»")
-            else:
-                rep.structure.append(f"абзацы {a1 + 1}–{a2} оригинала ↔ {b1 + 1}–{b2} перевода не совпадают "
-                                     f"по структуре: «{src_text[a1][:60]}» ↔ «{dst_text[b1][:60]}»")
+    # Сопоставляем абзацы выравниванием (см. _align) — даже при равном числе абзацев:
+    # пропуск в одном месте и дубль в другом дают то же количество
+    pairs, deleted, inserted = _align(src_segs, dst_segs, src_text, dst_text)
+    for a1, a2 in _runs(deleted):
+        rep.structure.append(f"в переводе нет абзац{'а' if a1 == a2 else 'ев'} {a1 + 1}"
+                             f"{'' if a1 == a2 else f'–{a2 + 1}'} оригинала: «{src_text[a1][:80]}»")
+    for b1, b2 in _runs(inserted):
+        dup = ((b1 > 0 and _similar(dst_text[b1], dst_text[b1 - 1]))
+               or (b2 + 1 < len(dst_text) and _similar(dst_text[b2], dst_text[b2 + 1])))
+        rep.structure.append(f"в переводе лишн{'ий абзац' if b1 == b2 else 'ие абзацы'} {b1 + 1}"
+                             f"{'' if b1 == b2 else f'–{b2 + 1}'}{' (дубль соседнего)' if dup else ''}: "
+                             f"«{dst_text[b1][:80]}»")
     rep.pairs = len(pairs)
 
     prev = None
@@ -189,7 +273,7 @@ def print_report(rep: Report, src_name: str, dst_name: str, examples: int = 5) -
     if rep.structure:
         total += len(rep.structure)
         w(f"✗ Структура не совпадает ({len(rep.structure)}):\n")
-        for line in rep.structure[:examples]:
+        for line in rep.structure[:max(examples, 20)]:
             w(f"    {line}\n")
         w("\n")
     else:
