@@ -151,7 +151,7 @@ def main(argv=None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def common(sp):
-        sp.add_argument("book", help="путь к .fb2, .fb2.zip или .epub")
+        sp.add_argument("book", help="путь к .fb2, .fb2.zip (или .zip с .fb2) или .epub")
         sp.add_argument("--from", dest="from_lang", default=config.DEFAULT_FROM, help="язык оригинала (en)")
         sp.add_argument("--to", dest="to_lang", default=config.DEFAULT_TO, help="язык перевода (ru)")
         sp.add_argument("--url", default=config.DEFAULT_URL, help="адрес /v1/chat/completions")

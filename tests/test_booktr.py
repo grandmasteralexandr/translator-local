@@ -131,6 +131,24 @@ class Fb2Tests(unittest.TestCase):
             self.assertEqual(llm.calls, 0)
 
 
+class ZipTests(unittest.TestCase):
+    def test_plain_zip_with_fb2(self):
+        import zipfile
+        from booktr.formats import book_stem
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("book.zip", "book.fb2.zip"):
+                z = Path(tmp) / name
+                with zipfile.ZipFile(z, "w") as zf:
+                    zf.write(SAMPLES / "sample.fb2", "inner name.fb2")
+                self.assertEqual(book_stem(z), (Path(tmp) / "book", ".fb2"))
+                self.assertGreater(len(open_book(z).segments()), 5)
+            other = Path(tmp) / "other.zip"
+            with zipfile.ZipFile(other, "w") as zf:
+                zf.writestr("readme.txt", "hi")
+            with self.assertRaises(ValueError):
+                open_book(other)
+
+
 class PauseTests(unittest.TestCase):
     def test_glossary_reloaded_after_edit(self):
         import json
