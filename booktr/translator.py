@@ -5,7 +5,7 @@ import re
 import sys
 import time
 
-from . import config, inline, prompts
+from . import config, inline, prompts, typography
 from .cache import Cache
 from .config import estimate_tokens
 from .glossary import Glossary
@@ -246,6 +246,7 @@ class Translator:
             if t is None:
                 missing += 1
                 continue
+            t = typography.normalize(t, self.tgt)
             if not inline.check(t, s):
                 t = inline.repair(t, s)
             inline.apply(s, t)

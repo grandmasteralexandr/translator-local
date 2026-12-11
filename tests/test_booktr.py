@@ -478,6 +478,27 @@ class EditorTests(unittest.TestCase):
             self.assertIn('<a l:href="#n1" type="note">[1]</a>', out.read_text(encoding="utf-8"))
 
 
+class TypographyTests(unittest.TestCase):
+    def test_english(self):
+        from booktr.typography import normalize
+        self.assertEqual(normalize('"Straight from orbit…" Gerardo muttered. He didn\'t care.', "en"),
+                         "“Straight from orbit…” Gerardo muttered. He didn’t care.")
+        self.assertEqual(normalize('"<t1>Hi</t1>," he said<t2/>.', "en"), "“<t1>Hi</t1>,” he said<t2/>.")
+        self.assertEqual(normalize('Odd " quote', "en"), 'Odd " quote')  # непарная — не трогаем
+
+    def test_markdown_removed_any_language(self):
+        from booktr.typography import normalize
+        self.assertEqual(normalize("She smiled. *No, they differ*, he decided.", "en"),
+                         "She smiled. No, they differ, he decided.")
+        self.assertEqual(normalize("**Важно** знать", "ru"), "Важно знать")
+        self.assertEqual(normalize("* * *", "ru"), "* * *")
+        self.assertEqual(normalize("2*3*4 = 24", "en"), "2*3*4 = 24")
+
+    def test_russian_quotes_untouched(self):
+        from booktr.typography import normalize
+        self.assertEqual(normalize('Он сказал "да".', "ru"), 'Он сказал "да".')
+
+
 class EpubEdgeTests(unittest.TestCase):
     def _sources(self, body: bytes, enc=b"utf-8"):
         with tempfile.TemporaryDirectory() as tmp:

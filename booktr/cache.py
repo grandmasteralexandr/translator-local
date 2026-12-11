@@ -13,7 +13,9 @@ class Cache:
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS tr (key TEXT PRIMARY KEY, source TEXT, translation TEXT, status TEXT)"
         )
-        self.prefix = f"{PROMPT_VERSION}|{src}|{tgt}|"
+        from .prompts import LANG_RULES_VERSION
+        rules = LANG_RULES_VERSION.get(tgt.lower())
+        self.prefix = f"{PROMPT_VERSION}|{src}|{tgt}|" + (f"r{rules}|" if rules else "")
 
     def key(self, source: str) -> str:
         return hashlib.sha256((self.prefix + source).encode("utf-8")).hexdigest()

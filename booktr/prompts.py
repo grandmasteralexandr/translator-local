@@ -4,6 +4,8 @@ import re
 from .config import lang_name
 
 PROMPT_VERSION = "2"
+# Версия правил конкретного языка перевода: меняется только кэш этого направления
+LANG_RULES_VERSION = {"en": "2"}
 EDIT_PROMPT_VERSION = "1"  # промпт редактора; при изменении — увеличить
 
 LANG_RULES = {
@@ -19,6 +21,11 @@ LANG_RULES = {
         "- Use English typography: direct speech goes in double quotation marks “…” (nested: ‘…’). "
         "Never start dialogue with a dash — convert dash-dialogue and «» / „“ quotes to English quotation marks "
         "(— Привет, — сказал он. → “Hi,” he said.).\n"
+        "- Dialogue tags: if a speech verb (said, asked, replied, reported, admitted, whispered…) follows the quote, "
+        "end the quoted sentence with a comma (or ? / !) inside the quotes and continue in lowercase: "
+        "“Ridge is clear,” the sniper reported. “Are you sure?” he asked. "
+        "If the narration after the quote is an action, not speech, keep it a separate sentence: "
+        "“Yes.” He smiled. “I see.” Gerardo bit his lip. Never write “Yes,” he smiled.\n"
         "- Write idiomatic English with natural word order; do not calque the source syntax. "
         "Transliterate names consistently and follow the glossary.\n"
     ),

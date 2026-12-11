@@ -11,7 +11,7 @@ import re
 import sys
 import time
 
-from . import inline, prompts
+from . import inline, prompts, typography
 from .cache import EditCache
 from .config import estimate_tokens
 from .inline import Segment
@@ -172,6 +172,7 @@ class Editor:
             if t is None:
                 missing += 1
                 continue
+            t = typography.normalize(t, self.tr.tgt)
             if not inline.check(t, s):
                 t = inline.repair(t, s)
             inline.apply(s, t)

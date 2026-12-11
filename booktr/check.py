@@ -16,6 +16,7 @@ from .formats import open_book
 from .inline import localname
 
 # Служебные метки и теги, которые не должны быть видны в тексте книги
+MARKDOWN_RE = re.compile(r"(?<![\w*])\*{1,2}[^\s*][^*\n]*?(?<=\S)\*{1,2}(?![\w*])")
 JUNK_RE = re.compile(r"</?t\d+\s*/?>|&lt;|&gt;|</?(?:emphasis|strong|p|a|i|b|em)\b[^>]*>|^\s*\[\d+\]\s")
 DASH_DIALOGUE_RE = re.compile(r"^\s*[-–—]\s*\S")
 WORD_RE = re.compile(r"[^\W\d_]{3,}")
@@ -58,6 +59,8 @@ KINDS = {
     "junk": "служебные метки/теги видны как текст",
     "dash": "диалог с тире в английском тексте",
     "quotes": "русские кавычки «» „“ в английском тексте",
+    "straight": "прямые кавычки \" вперемешку с типографскими “ ”",
+    "markdown": "markdown-разметка (*звёздочки*) в тексте",
 }
 
 
@@ -224,6 +227,8 @@ def check_pair(i: int, s: str, d: str, prev_s: str | None, prev_d: str | None,
         add("dash")
     if dst_script == "latin" and src_script == "cyr" and any(q in d for q in "«»„"):
         add("quotes")
+    if MARKDOWN_RE.search(d) and not MARKDOWN_RE.search(s):
+        add("markdown")
     return out
 
 
@@ -249,6 +254,10 @@ def check_books(src_path, dst_path) -> Report:
                              f"{'' if b1 == b2 else f'–{b2 + 1}'}{' (дубль соседнего)' if dup else ''}: "
                              f"«{dst_text[b1][:80]}»")
     rep.pairs = len(pairs)
+    # Кавычки вперемешку: в книге в основном “ ”, а в некоторых абзацах прямые "
+    curly = sum(1 for t in dst_text if "“" in t or "”" in t)
+    straight_idx = [di for _, di in pairs if '"' in dst_text[di]]
+    straight_pairs = {di: si for si, di in pairs}
 
     prev = None
     for si, di in pairs:
@@ -257,6 +266,11 @@ def check_books(src_path, dst_path) -> Report:
         prev_d = dst_text[prev[1]] if prev else None
         rep.problems.extend(check_pair(si + 1, s, d, prev_s, prev_d, rep.src_script, rep.dst_script))
         prev = (si, di)
+    if curly > len(straight_idx):
+        for di in straight_idx:
+            si = straight_pairs[di]
+            if '"' not in src_text[si]:
+                rep.problems.append(Problem("straight", si + 1, src_text[si], dst_text[di]))
 
     # Сноски, картинки, разделы — по всей книге
     sc, dc = _count_elements(src_book), _count_elements(dst_book)
