@@ -318,6 +318,83 @@ class RuEnTests(unittest.TestCase):
         self.assertEqual(en.for_text("Johnny came."), [])
 
 
+class CyrFakeLLM(FakeLLM):
+    """Заглушка, которая выдаёт «кириллический перевод»: латинские буквы → «я», метки сохраняются."""
+
+    def chat(self, messages, max_tokens, temperature=None):
+        out = super().chat(messages, max_tokens, temperature)
+        table = str.maketrans({c: "я" for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"})
+        return "".join(p if re.fullmatch(r"</?t\d+/?>|\[\d+\] ", p) else p.translate(table)
+                       for p in re.split(r"(</?t\d+/?>|\[\d+\] )", out))
+
+
+class CheckTests(unittest.TestCase):
+    """booktr check: находит потерянные, лишние, непереведённые абзацы и мусор."""
+
+    def _translated(self, tmp):
+        _, _, out, _ = _translate(SAMPLES / "sample.fb2", CyrFakeLLM(), tmp)
+        return out
+
+    def _kinds(self, out):
+        from booktr.check import check_books
+        rep = check_books(SAMPLES / "sample.fb2", out)
+        return rep, {p.kind for p in rep.problems}
+
+    def _mutate(self, out, fn):
+        tree = etree.parse(str(out))
+        ns = {"f": "http://www.gribuser.ru/xml/fictionbook/2.0"}
+        ps = tree.getroot().xpath("//f:body[not(@name)]//f:section/f:p", namespaces=ns)
+        fn(ps)
+        tree.write(str(out), encoding="utf-8", xml_declaration=True)
+
+    def test_clean_translation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rep, kinds = self._kinds(self._translated(tmp))
+            self.assertEqual(kinds, set())
+            self.assertEqual(rep.structure, [])
+            self.assertEqual(rep.elements, [])
+
+    def test_untranslated_and_junk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._translated(tmp)
+
+            def spoil(ps):
+                for ch in list(ps[0]):
+                    ps[0].remove(ch)
+                ps[0].text = "Well, said John, I suppose we should go now, really."
+                ps[3].text = "Мэри посмотрела <t1>на маяк</t1> и вздохнула."
+            self._mutate(out, spoil)
+            _, kinds = self._kinds(out)
+            self.assertIn("untranslated", kinds)
+            self.assertIn("junk", kinds)
+
+    def test_duplicate_and_missing(self):
+        import copy
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._translated(tmp)
+            self._mutate(out, lambda ps: ps[0].addnext(copy.deepcopy(ps[0])))
+            rep, _ = self._kinds(out)
+            self.assertTrue(any("лишние" in s for s in rep.structure), rep.structure)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._translated(tmp)
+            self._mutate(out, lambda ps: ps[3].getparent().remove(ps[3]))
+            rep, _ = self._kinds(out)
+            self.assertTrue(rep.structure)
+
+    def test_lost_footnote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._translated(tmp)
+
+            def drop_note(ps):
+                for p in ps:
+                    for a in list(p):
+                        if etree.QName(a).localname == "a":
+                            p.remove(a)
+            self._mutate(out, drop_note)
+            rep, _ = self._kinds(out)
+            self.assertTrue(any("<a>" in e for e in rep.elements), rep.elements)
+
+
 class EpubEdgeTests(unittest.TestCase):
     def _sources(self, body: bytes, enc=b"utf-8"):
         with tempfile.TemporaryDirectory() as tmp:

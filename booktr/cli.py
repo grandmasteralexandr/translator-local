@@ -135,6 +135,12 @@ def cmd_translate(args) -> int:
     return 0
 
 
+def cmd_check(args) -> int:
+    from .check import check_books, print_report
+    src, dst = _resolve_book(args.original), _resolve_book(args.translation)
+    return print_report(check_books(src, dst), src.name, dst.name, examples=args.examples)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="booktr", description="Перевод книг FB2/EPUB локальной моделью")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -162,6 +168,12 @@ def main(argv=None) -> int:
     common(g)
     g.add_argument("--force", action="store_true", help="пересоздать, если уже есть")
     g.set_defaults(func=cmd_glossary)
+
+    c = sub.add_parser("check", help="проверить готовый перевод: потерянные, лишние, непереведённые абзацы")
+    c.add_argument("original", help="исходная книга")
+    c.add_argument("translation", help="перевод (сделанный любой программой)")
+    c.add_argument("--examples", type=int, default=5, help="сколько примеров показывать на каждую проблему")
+    c.set_defaults(func=cmd_check)
 
     args = p.parse_args(argv)
     try:

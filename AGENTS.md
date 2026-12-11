@@ -19,6 +19,7 @@ User docs: `README.md`. **Talk to the user in Russian. All program messages, REA
 python3 -m unittest discover -s tests      # tests (pytest is NOT installed), no server needed
 booktr translate books/X.fb2 --limit 2     # quick run against the real model
 booktr glossary X.fb2                      # glossary only
+booktr check X.fb2 X.ru.fb2                # read-only report: lost/extra/untranslated paragraphs, junk
 ```
 
 ## Architecture (booktr/)
@@ -35,6 +36,8 @@ booktr glossary X.fb2                      # glossary only
   Qwen3 thinking is disabled via `chat_template_kwargs.enable_thinking=false`.
 - `glossary.py` — glossary extraction (chunk overflow → split), `harmonize` only for people (note male/female).
 - `prompts.py` — all prompts. `cache.py` — SQLite, key = sha256(PROMPT_VERSION|src|tgt|source).
+- `check.py` — `booktr check`: read-only comparison of original vs finished translation (any tool's output);
+  aligns paragraphs (difflib on block type + numbers + footnote count), languages detected from text.
 - `cli.py` — commands; output paths next to the book (`X.ru.fb2`, `X.ru.glossary.json`, `X.ru.cache.sqlite`);
   bare file names are also looked up in `books/`; pause for glossary editing (TTY only, `--no-pause`).
 
@@ -54,4 +57,5 @@ booktr glossary X.fb2                      # glossary only
    keep the JSON valid.
 3. Run `booktr translate <book> --no-pause` in the background (hours). Don't poll — wait for the completion notice.
    If your shell tool has a timeout, ask the user to run the translation in their own terminal.
-4. Report: the final line (translated / untranslated / warnings) and 3–5 sample paragraphs from the cache.
+4. Run `booktr check <book> <translation>`; report its summary, the final translate line
+   (translated / untranslated / warnings) and 3–5 sample paragraphs.
