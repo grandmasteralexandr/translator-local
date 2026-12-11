@@ -43,7 +43,7 @@
 ```bash
 cat > ~/.local/bin/booktr <<'SH'
 #!/bin/sh
-PYTHONPATH="$HOME/projects/translator-local-next${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m booktr "$@"
+PYTHONPATH="$HOME/projects/translator-local${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m booktr "$@"
 SH
 chmod +x ~/.local/bin/booktr
 booktr --help        # проверка
@@ -59,7 +59,7 @@ booktr --help        # проверка
 Без запускалки тоже можно — из папки проекта:
 
 ```bash
-cd ~/projects/translator-local-next
+cd ~/projects/translator-local
 python3 -m booktr translate ~/Books/book.fb2
 ```
 
@@ -100,7 +100,7 @@ booktr translate ~/Books/book.fb2
 Удобнее всего класть книги туда: тогда достаточно указать **только имя файла**, из любой папки:
 
 ```bash
-cp ~/Downloads/courageous.fb2.zip ~/projects/translator-local-next/books/
+cp ~/Downloads/courageous.fb2.zip ~/projects/translator-local/books/
 booktr translate courageous.fb2.zip
 ```
 
