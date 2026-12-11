@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "booktr"
+version = "0.1.0"
+description = "Локальный переводчик книг FB2/EPUB через llama-server (OpenAI-совместимый API)"
+requires-python = ">=3.10"
+dependencies = ["lxml>=4.9", "requests>=2.28"]
+
+[project.scripts]
+booktr = "booktr.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["booktr*"]

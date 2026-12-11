@@ -1,0 +1,336 @@
+"""Тесты без сервера: python -m unittest discover -s tests"""
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from lxml import etree
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from booktr import inline  # noqa: E402
+from booktr.cache import Cache  # noqa: E402
+from booktr.formats import open_book  # noqa: E402
+from booktr.translator import Translator, parse_numbered  # noqa: E402
+
+SAMPLES = Path(__file__).parent / "samples"
+
+
+class FakeLLM:
+    """Вместо перевода: «РУ» + исходный текст, с метками. drop_tags — имитирует потерю тегов."""
+
+    def __init__(self, drop_tags=False):
+        self.drop_tags = drop_tags
+        self.calls = 0
+        self.stats_tokens = 0
+        self.stats_seconds = 0.0
+
+    def chat(self, messages, max_tokens, temperature=None):
+        self.calls += 1
+        body = messages[-1]["content"].split("Translate:\n", 1)[1].split("\n\nIMPORTANT")[0]
+        out = []
+        for line in body.splitlines():
+            m = re.match(r"\[(\d+)\] (.*)", line)
+            text = m.group(2)
+            if self.drop_tags:
+                text = re.sub(r"</?t\d+>", "", text)
+            out.append(f"[{m.group(1)}] РУ {text}")
+        return "\n".join(out)
+
+
+def _translate(path, llm, tmp):
+    book = open_book(path)
+    segs = book.segments()
+    cache = Cache(Path(tmp) / "c.sqlite", "en", "ru")
+    tr = Translator(llm, cache, "en", "ru", 200)
+    tr.run(segs)
+    tr.apply_all(segs)
+    book.set_language("en", "ru")
+    out = Path(tmp) / ("out" + Path(path).suffix)
+    book.save(out)
+    cache.close()
+    return book, segs, out, tr
+
+
+class InlineTests(unittest.TestCase):
+    def setUp(self):
+        self.el = etree.fromstring(
+            '<p xmlns:l="x">He <i>said <b>so</b></i> today<a l:href="#n1">[1]</a>.</p>')
+        self.seg = inline.extract(self.el, lambda e: False)
+
+    def test_extract(self):
+        self.assertEqual(self.seg.source, "He <t1>said <t2>so</t2></t1> today<t3/>.")
+        self.assertEqual(self.seg.opaque, {3})
+
+    def test_check(self):
+        self.assertTrue(inline.check("Он <t1>сказал <t2>так</t2></t1> сегодня<t3/>.", self.seg))
+        self.assertFalse(inline.check("Он <t1>сказал так</t1> сегодня<t3/>.", self.seg))
+        self.assertFalse(inline.check("Он <t1>сказал <t2>так</t1></t2><t3/>.", self.seg))
+        self.assertFalse(inline.check("Он <t1>сказал <t2>так</t2></t1> сегодня.", self.seg))
+
+    def test_repair_keeps_footnote(self):
+        self.assertEqual(inline.repair("Он сказал так сегодня.", self.seg), "Он сказал так сегодня.<t3/>")
+
+    def test_repair_keeps_surviving_tags(self):
+        self.assertEqual(inline.repair("Он <t1>сказал так</t1> сегодня<t3/>.", self.seg),
+                         "Он <t1>сказал так</t1> сегодня<t3/>.")
+        self.assertEqual(inline.repair("Он <t1>сказал <t2>так</t1></t2><t3/>.", self.seg),
+                         "Он сказал так<t3/>.")
+        fixed = inline.repair("Он <t1>сказал так</t1> сегодня.", self.seg)
+        inline.apply(self.seg, fixed)
+        self.assertIn("<i>сказал так</i>", etree.tostring(self.el, encoding="unicode"))
+
+    def test_apply(self):
+        inline.apply(self.seg, "Он <t1>сказал <t2>так</t2></t1> сегодня<t3/>.")
+        self.assertEqual(etree.tostring(self.el, encoding="unicode"),
+                         '<p xmlns:l="x">Он <i>сказал <b>так</b></i> сегодня<a l:href="#n1">[1]</a>.</p>')
+
+    def test_parse_numbered(self):
+        self.assertEqual(parse_numbered("[1] а\n\n[2] б", 2), ["а", "б"])
+        self.assertEqual(parse_numbered("Вот перевод:\n[1] а\n[2] б", 2), ["а", "б"])
+        self.assertIsNone(parse_numbered("[1] а", 2))
+        # пояснения модели после перевода не должны попасть в книгу
+        self.assertIsNone(parse_numbered("[1] a\n\n[2] b\nNote: I kept names.", 2))
+        self.assertEqual(parse_numbered("Просто перевод.", 1), ["Просто перевод."])
+        self.assertEqual(parse_numbered("[1] Он<t1 /> < T2 >так</t2 >.", 1), ["Он<t1/> <t2>так</t2>."])
+
+
+class Fb2Tests(unittest.TestCase):
+    def test_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            book, segs, out, tr = _translate(SAMPLES / "sample.fb2", FakeLLM(), tmp)
+            self.assertEqual(tr.warnings, 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("РУ The Silent Harbor", text)
+            self.assertIn("<emphasis>quietly</emphasis>", text)
+            self.assertIn('<a l:href="#n1" type="note">[1]</a>', text)
+            self.assertIn("<p>* * *</p>", text)  # без букв — не трогаем
+            self.assertIn("<lang>ru</lang>", text)
+            self.assertIn("<src-lang>en</src-lang>", text)
+            self.assertIn("<first-name>Jane</first-name>", text)
+            self.assertIn("РУ In the north", text)  # сноски переводятся
+            self.assertIn("РУ The waves", text)     # стихи
+            etree.parse(str(out))
+
+    def test_lost_tags_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, out, tr = _translate(SAMPLES / "sample.fb2", FakeLLM(drop_tags=True), tmp)
+            text = out.read_text(encoding="utf-8")
+            self.assertGreater(tr.warnings, 0)
+            self.assertIn('[1]</a>', text)  # сноска сохранилась даже без форматирования
+
+    def test_resume_uses_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _translate(SAMPLES / "sample.fb2", FakeLLM(), tmp)
+            llm = FakeLLM()
+            _translate(SAMPLES / "sample.fb2", llm, tmp)
+            self.assertEqual(llm.calls, 0)
+
+
+class PauseTests(unittest.TestCase):
+    def test_glossary_reloaded_after_edit(self):
+        import json
+        from unittest import mock
+        from booktr import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            g = Path(tmp) / "g.json"
+            g.write_text(json.dumps({"terms": [{"src": "John", "tgt": "Джон"}]}), encoding="utf-8")
+            answers = []
+
+            def fake_input(prompt):
+                if not answers:  # первый Enter: файл испорчен
+                    g.write_text("{broken", encoding="utf-8")
+                else:            # второй Enter: файл исправлен
+                    g.write_text(json.dumps({"terms": [{"src": "John", "tgt": "Иван"}]}), encoding="utf-8")
+                answers.append(prompt)
+                return ""
+
+            with mock.patch("builtins.input", fake_input):
+                result = cli._wait_for_edit(g, None)
+            self.assertEqual(len(answers), 2)
+            self.assertEqual(result.for_text("John came"), [("John", "Иван", "")])
+
+
+class EpubTests(unittest.TestCase):
+    def test_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "s.epub"
+            subprocess.run([sys.executable, str(Path(__file__).parent / "make_sample_epub.py"), str(src)], check=True)
+            _, segs, out, tr = _translate(src, FakeLLM(), tmp)
+            with zipfile.ZipFile(out) as z:
+                self.assertEqual(z.infolist()[0].filename, "mimetype")
+                self.assertEqual(z.infolist()[0].compress_type, zipfile.ZIP_STORED)
+                ch = z.read("OEBPS/text/ch1.xhtml").decode()
+                opf = z.read("OEBPS/content.opf").decode()
+                nav = z.read("OEBPS/nav.xhtml").decode()
+            self.assertIn("<!DOCTYPE html>", ch)
+            self.assertIn("<i>quietly</i>", ch)
+            self.assertIn("\xa0", ch)
+            self.assertIn('<sup>1</sup></a>', ch)
+            self.assertIn("<br/>", ch)
+            self.assertIn("<pre>code block stays</pre>", ch)
+            self.assertIn("РУ In the north", ch)
+            self.assertIn('xml:lang="ru"', ch)
+            self.assertIn("<dc:language>ru</dc:language>", opf)
+            self.assertIn("РУ The Silent Harbor", opf)
+            self.assertIn("<li>РУ <a href=\"text/ch1.xhtml\">Chapter One</a></li>", nav)
+            self.assertEqual(tr.warnings, 0)
+
+
+class RobustnessTests(unittest.TestCase):
+    def _tr(self, tmp, llm=None, tgt="ru"):
+        cache = Cache(Path(tmp) / "c.sqlite", "en", tgt)
+        return Translator(llm or FakeLLM(), cache, "en", tgt, 200)
+
+    def _seg(self, xml):
+        return inline.extract(etree.fromstring(xml), lambda e: False)
+
+    def test_loose_markers_repaired(self):
+        seg = self._seg("<p>He said<br/> <i>slowly</i>.</p>")
+        fixed = inline.repair("Он сказал<t1 /> <t2>медленно</t2>.", seg)
+        self.assertEqual(fixed, "Он сказал<t1/> <t2>медленно</t2>.")
+
+    def test_echo_rejected_but_names_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = self._tr(tmp)
+            seg = self._seg("<p>He walked into the room and sat down.</p>")
+            self.assertFalse(tr.looks_ok(seg, "He walked into the room and sat down."))
+            isbn = self._seg("<p>ISBN: 1-4295-7967-6</p>")
+            self.assertTrue(tr.looks_ok(isbn, "ISBN: 1-4295-7967-6"))
+            site = self._seg("<p>– SF Reviews.net</p>")
+            self.assertTrue(tr.looks_ok(site, "– SF Reviews.net"))
+
+    def test_cjk_short_translation_ok(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = self._tr(tmp, tgt="zh")
+            seg = self._seg("<p>He walked into the room and sat down.</p>")
+            self.assertTrue(tr.looks_ok(seg, "他走进房间坐下了。"))
+
+    def test_overflow_everywhere_does_not_crash(self):
+        from booktr.llm import ContextOverflow
+
+        class Overflowing(FakeLLM):
+            def chat(self, *a, **k):
+                self.calls += 1
+                raise ContextOverflow("loop")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = self._tr(tmp, Overflowing())
+            seg = self._seg("<p>One. Two. Three.</p>")
+            tr.run([seg])
+            self.assertEqual(tr.cache.get(seg.source), "One. Two. Three.")
+            self.assertGreater(tr.warnings, 0)
+
+    def test_read_timeout_becomes_overflow(self):
+        from unittest import mock
+        import requests
+        from booktr.llm import LLM, ContextOverflow
+        llm = LLM("http://localhost:1/v1/chat/completions")
+        with mock.patch.object(llm.session, "post", side_effect=requests.ReadTimeout()):
+            with self.assertRaises(ContextOverflow):
+                llm.chat([{"role": "user", "content": "x"}], 10)
+
+    def test_harmonize_only_people(self):
+        from booktr.glossary import harmonize
+        terms = harmonize([
+            {"src": "Doom", "tgt": "Рок", "note": "place"},
+            {"src": "Mount Doom", "tgt": "Роковая Гора", "note": "place"},
+            {"src": "Geary", "tgt": "Гири", "note": "male"},
+            {"src": "John Geary", "tgt": "Джон Гери", "note": "male"},
+        ])
+        got = {t["src"]: t["tgt"] for t in terms}
+        self.assertEqual(got["Mount Doom"], "Роковая Гора")
+        self.assertEqual(got["John Geary"], "Джон Гири")
+
+    def test_glossary_splits_on_overflow(self):
+        from booktr.glossary import build
+        from booktr.llm import ContextOverflow
+
+        class Picky(FakeLLM):
+            def chat(self, messages, max_tokens, temperature=None):
+                self.calls += 1
+                text = messages[-1]["content"]
+                if "\n" in text:
+                    raise ContextOverflow("too big")
+                return '[{"src": "Geary", "tgt": "Гири", "note": "male"}]' if "Geary" in text else "[]"
+
+        texts = ["Geary came.", "Rain fell.", "Geary left."]
+        g = build(texts, Picky(), "en", "ru", chunk_tokens=1000)
+        self.assertEqual([t["src"] for t in g.terms], ["Geary"])
+
+
+def _epub_with_chapter(tmp, chapter: bytes) -> Path:
+    path = Path(tmp) / "x.epub"
+    opf = b"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+<dc:title>T</dc:title><dc:language>en</dc:language></metadata>
+<manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="c"/></spine></package>"""
+    container = b"""<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+        z.writestr("META-INF/container.xml", container)
+        z.writestr("content.opf", opf)
+        z.writestr("c.xhtml", chapter)
+    return path
+
+
+XHTML11 = (b'<?xml version="1.0" encoding="%s"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
+           b'"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n<html xmlns="http://www.w3.org/1999/xhtml">'
+           b'<head><title>Chapter</title></head><body>%s</body></html>')
+
+
+class EpubEdgeTests(unittest.TestCase):
+    def _sources(self, body: bytes, enc=b"utf-8"):
+        with tempfile.TemporaryDirectory() as tmp:
+            book = open_book(_epub_with_chapter(tmp, XHTML11 % (enc, body)))
+            return [s.source for s in book.segments()]
+
+    def test_entities_kept(self):
+        src = self._sources(b"<p>Hello&mdash;world&nbsp;again&hellip;</p>")
+        self.assertIn("Hello\u2014world\xa0again\u2026", src)
+
+    def test_cp1251_with_entities(self):
+        body = "<p>Привет&nbsp;мир and more</p>".encode("cp1251")
+        src = self._sources(body, b"windows-1251")
+        self.assertIn("Привет\xa0мир and more", src)
+
+    def test_pre_inside_div_not_translated(self):
+        src = self._sources(b"<div><pre>x = 1 if a else b</pre></div><p>Text here.</p>")
+        self.assertNotIn("x = 1", " ".join(src))
+
+    def test_loose_text_translated(self):
+        src = self._sources(b"<blockquote>Opening line<p>Second</p></blockquote>"
+                            b"<ul><li>Item <i>text</i><ul><li>sub</li></ul></li></ul>")
+        self.assertIn("Opening line", src)
+        self.assertIn("Item <t1>text</t1>", src)
+        self.assertIn("Second", src)
+        self.assertIn("sub", src)
+
+    def test_loose_text_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _epub_with_chapter(tmp, XHTML11 % (b"utf-8",
+                                      b"<blockquote>Opening line<p>Second</p></blockquote>"))
+            _, _, out, _ = _translate(path, FakeLLM(), tmp)
+            with zipfile.ZipFile(out) as z:
+                ch = z.read("c.xhtml").decode()
+            self.assertIn("<blockquote><span>РУ Opening line</span><p>РУ Second</p></blockquote>", ch)
+
+    def test_nav_link_not_wrapped(self):
+        body = b'<ol><li><a href="#a">Part One</a><ol><li><a href="#b">Ch 1</a></li></ol></li></ol>'
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _epub_with_chapter(tmp, XHTML11 % (b"utf-8", body))
+            _, _, out, _ = _translate(path, FakeLLM(), tmp)
+            with zipfile.ZipFile(out) as z:
+                ch = z.read("c.xhtml").decode()
+        self.assertIn('<li><a href="#a">РУ Part One</a><ol>', ch)
+        self.assertNotIn("<span>", ch)
+
+
+if __name__ == "__main__":
+    unittest.main()

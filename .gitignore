@@ -1,0 +1,6 @@
+__pycache__/
+*.egg-info/
+.idea/
+*.cache.sqlite
+*.cache.sqlite-*
+/books/

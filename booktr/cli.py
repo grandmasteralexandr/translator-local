@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from . import config
+from .cache import Cache
+from .formats import book_stem, open_book
+from .glossary import Glossary, build as build_glossary
+from .llm import LLM, LLMError
+
+
+BOOKS_DIR = Path(__file__).resolve().parent.parent / "books"
+
+
+def _resolve_book(arg: str) -> Path:
+    """Путь к книге; если файла нет, а указано только имя — ищем в папке books/ проекта."""
+    p = Path(arg).expanduser()
+    if p.exists():
+        return p
+    candidate = BOOKS_DIR / arg
+    if not p.is_absolute() and candidate.exists():
+        return candidate
+    raise FileNotFoundError(f"Книга не найдена: {arg} (искал также в {BOOKS_DIR})")
+
+
+def _paths(book: Path, tgt: str):
+    stem, ext = book_stem(book)
+    return {
+        "out": Path(f"{stem}.{tgt}{ext}"),
+        "cache": Path(f"{stem}.{tgt}.cache.sqlite"),
+        "glossary": Path(f"{stem}.{tgt}.glossary.json"),
+    }
+
+
+def _batch_tokens(value: str, llm: LLM) -> int:
+    if value != "auto":
+        return int(value)
+    n_ctx = llm.n_ctx()
+    if not n_ctx:
+        print(f"Не удалось узнать контекст сервера, размер пакета {config.BATCH_FALLBACK}", file=sys.stderr)
+        return config.BATCH_FALLBACK
+    size = max(config.BATCH_MIN, min(config.BATCH_MAX, int(n_ctx * config.BATCH_CTX_SHARE)))
+    print(f"Контекст сервера {n_ctx} → пакет ~{size} токенов исходника", file=sys.stderr)
+    return size
+
+
+def _make_glossary(book, llm, src, tgt, path: Path, batch_tokens: int) -> Glossary:
+    from .inline import strip_markers
+    texts = [strip_markers(s.source) for s in book.segments()]
+    print("Составляю словарь имён и терминов…", file=sys.stderr)
+    g = build_glossary(texts, llm, src, tgt, chunk_tokens=int(batch_tokens * 2.5))
+    g.save(path, src, tgt)
+    print(f"Словарь: {len(g.terms)} терминов → {path}", file=sys.stderr)
+    return g
+
+
+def _wait_for_edit(gpath: Path, glossary: Glossary) -> Glossary:
+    """Пауза после составления словаря: можно поправить файл, затем Enter — перевод продолжится."""
+    print(f"\nСловарь сохранён: {gpath}\n"
+          "Откройте его, поправьте имена и термины, сохраните файл.", file=sys.stderr)
+    while True:
+        try:
+            input("Нажмите Enter, чтобы начать перевод (Ctrl+C — выйти)… ")
+        except EOFError:
+            return glossary
+        try:
+            glossary = Glossary.load(gpath)
+        except (OSError, ValueError) as e:
+            print(f"Не удалось прочитать словарь: {e}\nИсправьте файл и нажмите Enter ещё раз.", file=sys.stderr)
+            continue
+        print(f"Словарь: {len(glossary.terms)} терминов", file=sys.stderr)
+        return glossary
+
+
+def cmd_glossary(args) -> int:
+    book_path = _resolve_book(args.book)
+    paths = _paths(book_path, args.to_lang)
+    out = Path(args.glossary) if args.glossary else paths["glossary"]
+    if out.exists() and not args.force:
+        print(f"{out} уже существует (используйте --force для пересоздания)", file=sys.stderr)
+        return 1
+    llm = LLM(args.url, temperature=args.temperature)
+    book = open_book(book_path)
+    _make_glossary(book, llm, args.from_lang, args.to_lang, out, _batch_tokens(args.batch_tokens, llm))
+    print("Поправьте словарь, затем запустите: booktr translate " + str(book_path)
+          + (f" --glossary {out}" if args.glossary else ""), file=sys.stderr)
+    return 0
+
+
+def cmd_translate(args) -> int:
+    from .translator import Translator
+
+    book_path = _resolve_book(args.book)
+    paths = _paths(book_path, args.to_lang)
+    out = Path(args.out) if args.out else paths["out"]
+    llm = LLM(args.url, temperature=args.temperature)
+    batch_tokens = _batch_tokens(args.batch_tokens, llm)
+
+    book = open_book(book_path)
+    segs = book.segments()
+    print(f"{book_path.name}: {len(segs)} абзацев", file=sys.stderr)
+
+    glossary = Glossary()
+    gpath = Path(args.glossary) if args.glossary else paths["glossary"]
+    if not args.no_glossary:
+        if gpath.exists():
+            glossary = Glossary.load(gpath)
+            print(f"Словарь: {len(glossary.terms)} терминов из {gpath}", file=sys.stderr)
+        else:
+            glossary = _make_glossary(book, llm, args.from_lang, args.to_lang, gpath, batch_tokens)
+            if not args.no_pause and sys.stdin.isatty():
+                glossary = _wait_for_edit(gpath, glossary)
+
+    cache = Cache(paths["cache"], args.from_lang, args.to_lang)
+    tr = Translator(llm, cache, args.from_lang, args.to_lang, batch_tokens, glossary)
+    try:
+        tr.run(segs, limit=args.limit)
+    except KeyboardInterrupt:
+        cache.close()
+        print("\nОстановлено. Прогресс сохранён — запустите ту же команду, чтобы продолжить.", file=sys.stderr)
+        return 130
+    except LLMError:
+        cache.close()  # всё переведённое до ошибки сохраняется
+        raise
+
+    applied, missing = tr.apply_all(segs)
+    cache.close()
+    book.set_language(args.from_lang, args.to_lang)
+    book.save(out)
+    print(f"\nГотово: {out}", file=sys.stderr)
+    print(f"  переведено абзацев: {applied}, без перевода: {missing}, предупреждений: {tr.warnings}",
+          file=sys.stderr)
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="booktr", description="Перевод книг FB2/EPUB локальной моделью")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp):
+        sp.add_argument("book", help="путь к .fb2, .fb2.zip или .epub")
+        sp.add_argument("--from", dest="from_lang", default=config.DEFAULT_FROM, help="язык оригинала (en)")
+        sp.add_argument("--to", dest="to_lang", default=config.DEFAULT_TO, help="язык перевода (ru)")
+        sp.add_argument("--url", default=config.DEFAULT_URL, help="адрес /v1/chat/completions")
+        sp.add_argument("--batch-tokens", default=config.DEFAULT_BATCH_TOKENS,
+                        help="размер пакета в токенах исходника или auto (по контексту сервера)")
+        sp.add_argument("--temperature", type=float, default=config.TEMPERATURE)
+        sp.add_argument("--glossary", help="путь к словарю JSON (по умолчанию рядом с книгой)")
+
+    t = sub.add_parser("translate", help="перевести книгу")
+    common(t)
+    t.add_argument("--out", help="куда сохранить (по умолчанию книга.ru.fb2)")
+    t.add_argument("--no-glossary", action="store_true", help="не составлять и не использовать словарь")
+    t.add_argument("--limit", type=int, help="перевести только N пакетов (для пробы)")
+    t.add_argument("--no-pause", action="store_true",
+                   help="не ждать Enter после составления словаря (для запуска без присмотра)")
+    t.set_defaults(func=cmd_translate)
+
+    g = sub.add_parser("glossary", help="только составить словарь имён и терминов")
+    common(g)
+    g.add_argument("--force", action="store_true", help="пересоздать, если уже есть")
+    g.set_defaults(func=cmd_glossary)
+
+    args = p.parse_args(argv)
+    try:
+        return args.func(args)
+    except (LLMError, FileNotFoundError, ValueError) as e:
+        print(f"Ошибка: {e}", file=sys.stderr)
+        return 1

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <genre>sf</genre>
+      <author><first-name>Jane</first-name><last-name>Doe</last-name></author>
+      <book-title>The Silent Harbor</book-title>
+      <annotation><p>A short story about a lighthouse keeper.</p></annotation>
+      <coverpage><image l:href="#cover.jpg"/></coverpage>
+      <lang>en</lang>
+    </title-info>
+  </description>
+  <body>
+    <title><p>Chapter One</p></title>
+    <epigraph><p>The sea remembers everything.</p><text-author>Old saying</text-author></epigraph>
+    <section>
+      <p>"Well," said John, <emphasis>quietly</emphasis>, "I suppose we should go."</p>
+      <p>The rain had not stopped for three days.<a l:href="#n1" type="note">[1]</a></p>
+      <p>* * *</p>
+      <p>Mary looked at the <strong>old <emphasis>lighthouse</emphasis></strong> and sighed.</p>
+      <poem><stanza><v>The waves are grey,</v><v>the night is long.</v></stanza></poem>
+      <empty-line/>
+      <p>John lit the lamp. The harbor was silent again, and Mary smiled.</p>
+    </section>
+  </body>
+  <body name="notes">
+    <section id="n1"><title><p>1</p></title><p>In the north of the island it rains often.</p></section>
+  </body>
+  <binary id="cover.jpg" content-type="image/jpeg">/9j/4AAQ</binary>
+</FictionBook>
