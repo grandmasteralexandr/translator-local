@@ -406,6 +406,11 @@ class CheckTests(unittest.TestCase):
                            "The Lost Fleet: Courageous", "ПОТЕРЯННЫЙ ФЛОТ: ОТВАЖНЫЙ", "latin", "cyr")
         self.assertEqual(probs, [])
 
+    def test_russian_quotes_in_english(self):
+        from booktr.check import check_pair
+        probs = check_pair(5, "«Нет», – решил он.", "«No,» he decided.", None, None, "cyr", "latin")
+        self.assertEqual([p.kind for p in probs], ["quotes"])
+
     def test_lost_footnote(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self._translated(tmp)
@@ -418,6 +423,59 @@ class CheckTests(unittest.TestCase):
             self._mutate(out, drop_note)
             rep, _ = self._kinds(out)
             self.assertTrue(any("<a>" in e for e in rep.elements), rep.elements)
+
+
+class EditorTests(unittest.TestCase):
+    def _editor(self, tmp, tgt="en"):
+        from booktr.editor import Editor
+        tr = Translator(FakeLLM(), Cache(Path(tmp) / "c.sqlite", "ru", tgt), "ru", tgt, 200)
+        return Editor(tr)
+
+    def _seg(self, text):
+        return inline.extract(etree.fromstring(f"<p>{text}</p>"), lambda e: False)
+
+    def test_normalize_reply(self):
+        from booktr.editor import normalize_reply
+        self.assertEqual(normalize_reply("[1]\nPolished: Hello.\n[2] Draft: Bye."), "[1] Hello.\n[2] Bye.")
+
+    def test_acceptable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ed = self._editor(tmp)
+            seg = self._seg("Он <i>тихо</i> сказал, что устал и хочет домой.")
+            draft = "He said <t1>quietly</t1> that he was tired and wanted to go home."
+            self.assertTrue(ed.acceptable(seg, draft, "He said <t1>quietly</t1> he was tired and wanted to go home."))
+            # потерян тег
+            self.assertFalse(ed.acceptable(seg, draft, "He said quietly he was tired and wanted to go home."))
+            # переписано до неузнаваемости
+            self.assertFalse(ed.acceptable(seg, draft, "<t1>Exhausted</t1>, the man longed for his cozy bed."))
+            # русские кавычки в английском
+            self.assertFalse(ed.acceptable(seg, draft, "He said <t1>quietly</t1>: «I am tired, I want to go home.»"))
+
+    def test_edit_pass_keeps_structure(self):
+        """Редактор-заглушка (повторяет черновик) не должен ничего ломать."""
+        from booktr.editor import Editor
+
+        class EchoEditorLLM(FakeLLM):
+            def chat(self, messages, max_tokens, temperature=None):
+                content = messages[-1]["content"]
+                if "Paragraphs to polish" in content:
+                    drafts = re.findall(r"^\[(\d+)\]\nOriginal: .*\nDraft: (.*)$", content, re.M)
+                    return "\n".join(f"[{n}] {d}" for n, d in drafts)
+                return super().chat(messages, max_tokens, temperature)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            book = open_book(SAMPLES / "sample.fb2")
+            segs = book.segments()
+            tr = Translator(EchoEditorLLM(), Cache(Path(tmp) / "c.sqlite", "en", "ru"), "en", "ru", 200)
+            tr.run(segs)
+            ed = Editor(tr)
+            ed.run(segs)
+            self.assertEqual(ed.rejected, 0)
+            applied, missing = ed.apply_all(segs)
+            self.assertEqual(missing, 0)
+            out = Path(tmp) / "o.fb2"
+            book.save(out)
+            self.assertIn('<a l:href="#n1" type="note">[1]</a>', out.read_text(encoding="utf-8"))
 
 
 class EpubEdgeTests(unittest.TestCase):

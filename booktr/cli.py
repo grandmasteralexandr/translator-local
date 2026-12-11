@@ -115,8 +115,13 @@ def cmd_translate(args) -> int:
 
     cache = Cache(paths["cache"], args.from_lang, args.to_lang)
     tr = Translator(llm, cache, args.from_lang, args.to_lang, batch_tokens, glossary)
+    editor = None
     try:
         tr.run(segs, limit=args.limit)
+        if args.edit_pass:
+            from .editor import Editor
+            editor = Editor(tr)
+            editor.run(segs)
     except KeyboardInterrupt:
         cache.close()
         print("\nОстановлено. Прогресс сохранён — запустите ту же команду, чтобы продолжить.", file=sys.stderr)
@@ -125,7 +130,7 @@ def cmd_translate(args) -> int:
         cache.close()  # всё переведённое до ошибки сохраняется
         raise
 
-    applied, missing = tr.apply_all(segs)
+    applied, missing = (editor or tr).apply_all(segs)
     cache.close()
     book.set_language(args.from_lang, args.to_lang)
     book.save(out)
@@ -160,6 +165,8 @@ def main(argv=None) -> int:
     t.add_argument("--out", help="куда сохранить (по умолчанию книга.ru.fb2)")
     t.add_argument("--no-glossary", action="store_true", help="не составлять и не использовать словарь")
     t.add_argument("--limit", type=int, help="перевести только N пакетов (для пробы)")
+    t.add_argument("--edit-pass", action="store_true",
+                   help="второй проход: литературная редактура черновика (примерно вдвое дольше)")
     t.add_argument("--no-pause", action="store_true",
                    help="не ждать Enter после составления словаря (для запуска без присмотра)")
     t.set_defaults(func=cmd_translate)

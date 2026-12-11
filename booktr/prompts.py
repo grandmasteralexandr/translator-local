@@ -4,6 +4,7 @@ import re
 from .config import lang_name
 
 PROMPT_VERSION = "2"
+EDIT_PROMPT_VERSION = "1"  # промпт редактора; при изменении — увеличить
 
 LANG_RULES = {
     "ru": (
@@ -83,3 +84,35 @@ def glossary_system(src: str, tgt: str) -> str:
         'Answer ONLY with a JSON array like [{"src": "John", "tgt": "Джон", "note": "male"}]. '
         "If there is nothing, answer []."
     )
+
+
+def edit_system(src: str, tgt: str) -> str:
+    return (
+        f"You are a senior literary editor and a native {lang_name(tgt)} writer. You receive paragraphs of a novel: "
+        f"the original in {lang_name(src)} and a draft translation into {lang_name(tgt)}.\n\n"
+        "Your job: polish each draft so it reads like a published book originally written in "
+        f"{lang_name(tgt)}.\n"
+        "- Fix calques, unnatural word order, awkward or wordy phrasing, wrong collocations and register.\n"
+        "- Check the draft against the original and fix clear mistranslations.\n"
+        "- Keep the meaning, every detail, names and terms. Do NOT add, remove, explain or embellish anything. "
+        "Do not change the author's style into your own.\n"
+        "- If a draft paragraph is already good, return it unchanged.\n"
+        f"{LANG_RULES.get(tgt.lower(), '')}"
+        "\nFormat (strict):\n"
+        "- Output one line per paragraph: its marker [N] followed by the polished text. Same markers, same order, "
+        "never merge, split or skip paragraphs. Do not output the original or the word Draft.\n"
+        "- Keep every tag from the draft (<t1>…</t1>, <t2/>) exactly once, around/at the matching words.\n"
+        "- Output only the polished paragraphs: no comments."
+    )
+
+
+def edit_user(originals: list[str], drafts: list[str], glossary: list[tuple[str, str, str]],
+              context: list[str]) -> str:
+    parts = []
+    if glossary:
+        parts.append("Glossary:\n" + "\n".join(f"{s} → {t}" + (f" ({n})" if n else "") for s, t, n in glossary))
+    if context:
+        parts.append("Preceding text (final version, for context only, do NOT output it):\n" + "\n".join(context))
+    body = "\n\n".join(f"[{i}]\nOriginal: {o}\nDraft: {d}" for i, (o, d) in enumerate(zip(originals, drafts), 1))
+    parts.append("Paragraphs to polish:\n\n" + body)
+    return "\n\n".join(parts)

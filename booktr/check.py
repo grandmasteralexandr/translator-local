@@ -57,6 +57,7 @@ KINDS = {
     "duplicate": "повторяет предыдущий абзац",
     "junk": "служебные метки/теги видны как текст",
     "dash": "диалог с тире в английском тексте",
+    "quotes": "русские кавычки «» „“ в английском тексте",
 }
 
 
@@ -221,6 +222,8 @@ def check_pair(i: int, s: str, d: str, prev_s: str | None, prev_d: str | None,
             add("long")
     if dst_script == "latin" and src_script == "cyr" and DASH_DIALOGUE_RE.match(d):
         add("dash")
+    if dst_script == "latin" and src_script == "cyr" and any(q in d for q in "«»„"):
+        add("quotes")
     return out
 
 

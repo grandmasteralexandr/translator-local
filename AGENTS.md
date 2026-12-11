@@ -36,6 +36,8 @@ booktr check X.fb2 X.ru.fb2                # read-only report: lost/extra/untran
   Qwen3 thinking is disabled via `chat_template_kwargs.enable_thinking=false`.
 - `glossary.py` — glossary extraction (chunk overflow → split), `harmonize` only for people (note male/female).
 - `prompts.py` — all prompts. `cache.py` — SQLite, key = sha256(PROMPT_VERSION|src|tgt|source).
+- `editor.py` — `--edit-pass`: editor pass over cached drafts (sees original + draft); edits stored in table `ed`
+  keyed by source+draft; rejected (draft kept) if markers/language/length/similarity checks fail. Uses `EDIT_PROMPT_VERSION`.
 - `check.py` — `booktr check`: read-only comparison of original vs finished translation (any tool's output);
   aligns paragraphs (difflib on block type + numbers + footnote count), languages detected from text.
 - `cli.py` — commands; output paths next to the book (`X.ru.fb2`, `X.ru.glossary.json`, `X.ru.cache.sqlite`);
