@@ -309,12 +309,18 @@ export BOOKTR_TO=ru
 
 ## Настройка llama-server
 
-Рекомендуемые параметры запуска:
+Проверенная команда для RTX 3060 12 ГБ + 32 ГБ RAM (56 ток/с):
 
 ```bash
-llama-server -m models/Qwen3.6-35B-A3B-uncensored-heretic-Q4_K_M.gguf \
-  --port 8085 -c 16384 -np 1 -ngl 99
+llama-server -m ~/models/Qwen3.6-35B-A3B-uncensored-heretic-Q4_K_M.gguf \
+  --port 8085 -c 16384 -np 1 --n-cpu-moe 22 --flash-attn on --threads 6 \
+  --jinja --cache-type-k q8_0 --cache-type-v q8_0 --reasoning off --no-mmproj
 ```
+
+- `--n-cpu-moe 22` — часть экспертов MoE в оперативной памяти, остальное в видеокарте. Подбирается так,
+  чтобы видеопамять была почти полной, но сервер не падал.
+- `--threads` — по числу **физических** ядер процессора (у 6-ядерного — 6, а не 12): так быстрее.
+- Подробности про модели, замеры скорости и кандидатов на замену — в [docs/MODELS.md](docs/MODELS.md).
 
 - `-c 16384` — контекст. При `-np` больше 1 он делится между слотами, а переводчик всё равно шлёт запросы по одному,
   так что `-np 1` выгоднее.

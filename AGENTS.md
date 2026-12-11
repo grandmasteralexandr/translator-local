@@ -40,6 +40,7 @@ booktr check X.fb2 X.ru.fb2                # read-only report: lost/extra/untran
   keyed by source+draft; rejected (draft kept) if markers/language/length/similarity checks fail. Uses `EDIT_PROMPT_VERSION`.
 - `check.py` — `booktr check`: read-only comparison of original vs finished translation (any tool's output);
   aligns paragraphs (difflib on block type + numbers + footnote count), languages detected from text.
+- `docs/MODELS.md` — tested/considered models, llama.cpp builds, server flags, speed and quality notes; update it when testing a model.
 - `cli.py` — commands; output paths next to the book (`X.ru.fb2`, `X.ru.glossary.json`, `X.ru.cache.sqlite`);
   bare file names are also looked up in `books/`; pause for glossary editing (TTY only, `--no-pause`).
 

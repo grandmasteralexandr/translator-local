@@ -1,0 +1,227 @@
+# Модели для booktr: что проверено и что изучено
+
+Журнал моделей, версий llama.cpp и параметров сервера. Заметки на 11.12.2026.
+Эталонные переводы для сравнения моделей лежат локально в `books/baseline-qwen3.6-2026-12-11/`
+(в git не попадают): там же их README с результатами и списком известных ошибок.
+
+Обозначения: **проверено** — переводили этой моделью и мерили; **изучено** — только читали карточку
+модели и метаданные файла, на переводе не запускали.
+
+---
+
+## Проверено
+
+### Qwen3.6-35B-A3B-uncensored-heretic Q4_K_M — ранняя версия (основная модель на 11.12.2026)
+
+| | |
+|---|---|
+| Файл | `Qwen3.6-35B-A3B-uncensored-heretic-Q4_K_M.gguf`, 21 166 757 760 байт |
+| sha256 | `95406a828b6b333dd6d7cb073a1751721f887a3e1d813e275eb21ea02a05de6d` |
+| Автор | llmfan46 (Heretic v1.2.0, KL 0.0015, отказы 10/100 против 83/100 у оригинала) |
+| Откуда | ранняя версия `llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-GGUF` (скачана 07.05.2026; автор перезалил файлы 29.05.2026 и стёр историю). Точная копия по sha256: [TopherAU/Qwen3.6-35B-A3B-uncensored-heretic-GGUF](https://huggingface.co/TopherAU/Qwen3.6-35B-A3B-uncensored-heretic-GGUF) |
+| Архитектура | `qwen35moe`: 40 слоёв, из них 10 с обычным вниманием (2 KV-головы × 256), 30 линейных (Gated DeltaNet); 256 экспертов, 8 активных; родной контекст 262144 |
+
+**Скорость** (рассказ «Тяжёлый день», 48 абзацев, ru→en, пакеты по ~2950 токенов):
+
+| Конфигурация | Генерация | Время |
+|---|---|---|
+| llama.cpp b9049, `--threads 12` | 38–40 т/с | 1 мин 49 с |
+| llama.cpp b9049, `--threads 6` | 49–50 т/с | 1 мин 34 с |
+| llama.cpp `cbd1574`, `--threads 6` | **56 т/с** | **1 мин 23 с** |
+| то же без `--load-mode none` (mmap) | 56 т/с (2-й прогон), 54 т/с (1-й) | 1 мин 22 с |
+
+Длинный контекст (кодинг, `-c 262144`, кэш `q4_0`): запрос на 119 тыс. токенов читается за ~4 мин (526 т/с),
+ответ — 28 т/с; деталь из середины кода найдена верно. Видеопамять 11,9 из 12,3 ГБ.
+
+**Качество** («Искры надежды», ru→en, 139 абзацев): `booktr check` — без проблем; ошибки оформления
+диалогов см. README эталона. Известные смысловые ошибки:
+«Я совершенно не против» → *I am quite against it*; «полуроты» → *half a platoon*;
+«Землянка» → *Zemlyanka*, если не поправить словарь. Редактор (`--edit-pass`) их не исправляет.
+Отказов переводить не было (в том числе в боевых сценах «Courageous»).
+
+---
+
+## Изучено, но не запускали
+
+### Qwen3.6 heretic Q4_K_M — обновлённая версия llmfan46 (с 29.05.2026)
+
+`llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-GGUF`, 21 233 608 512 байт. По сравнению с нашей
+(сверены заголовки обоих файлов):
+- в 30 линейных слоях `ssm_alpha`, `ssm_beta`: Q4_K → **Q8_0**; `ssm_out`: Q4_K → **Q6_K**
+  (эти тензоры плохо переносят 4 бита; +67 МБ, на скорость почти не влияет);
+- новый шаблон чата: `preserve_thinking` (по умолчанию включён), `<|think_on|>`/`<|think_off|>`,
+  роль `developer`. На booktr не влияет (`enable_thinking=false` работает так же).
+
+### Qwen3.6 heretic Native-MTP-Preserved — следующий кандидат
+
+`llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF`, Q4_K_M 21,78 ГБ.
+Та же модель (Heretic v1.3.0, KL 0.0015, отказы 10/100), то же уточнённое квантование `ssm`,
+плюс сохранены MTP-слои — встроенный «черновик» для ускорения (`--spec-type draft-mtp`).
+Нужно проверить: скорость с MTP, сколько видеопамяти он занимает, качество против эталона.
+
+### Другие «uncensored» Qwen3.6-35B-A3B (по популярности на 11.12.2026)
+
+| Модель | Скачиваний | Отказы | KL | Заметки |
+|---|---|---|---|---|
+| [HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive](https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive) | 1,46 млн, 4,2 тыс. ♥ | 0/465 | не опубликован | «Aggressive» = сильнее вмешательство; свои кванты K_P (Q4_K_P 23,4 ГБ, Q4_K_M 21,2 ГБ); файлы не обновлялись с 17.04.2026 (старый рецепт `ssm`). Запасной вариант, если начнутся отказы |
+| [huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF](https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF) | 668 тыс. | не указано | не указано | классическая abliteration, с MTP |
+| [Bahushruth/Qwen3.6-35B-A3B-abliterated-v4](https://huggingface.co/Bahushruth/Qwen3.6-35B-A3B-abliterated-v4) | 175 тыс. | 0/16 | не указано | norm-preserving abliteration |
+
+Для перевода важнее малое отклонение от оригинала (KL), чем «0 отказов»: отказ booktr заметит
+(абзац останется непереведённым, будет предупреждение), а тихую порчу качества — нет.
+
+### Qwen4-35B-A3B (вышла 3–4.12.2026)
+
+- 35B, 3B активных + таблица n-грамм на 20B (PLE) + MTP на 2B; 40 слоёв, та же схема 3:1
+  (Gated DeltaNet / Qwen Sparse Attention); 256 экспертов, 8 + 1 общий; родной контекст 1 048 576.
+- Q4 весит 33–38 ГБ, из них ~11,5 ГБ — таблица n-грамм (отдельный файл, подключается `--ple`);
+  на каждый токен из неё читается одна строка, поэтому на скорость она влиять не должна (не проверено).
+- llama.cpp `cbd1574` уже знает архитектуру `qwen4exp`, `--ple` и `--spec-type draft-mtp`.
+- Рекомендованные параметры без рассуждений: temperature 0.7, top_p 0.8, top_k 20, presence_penalty 1.5
+  (для перевода presence_penalty лучше 0: в карточке предупреждают о смешении языков).
+- Кандидаты: `unsloth/Qwen4-35B-A3B-GGUF` UD-Q4_K_M (35,2 ГБ, самый популярный);
+  `ggml-org/Qwen4-35B-A3B-GGUF` Q4_K_M (32,9 ГБ, официальная конвертация без imatrix).
+  Версии без цензуры совсем свежие — подождать 1–2 недели.
+- Нужно ~35 ГБ на диске.
+
+#### Qwen4 без цензуры: выбор (изучено 11.12.2026, не запускали)
+
+Сравнивали по опубликованным замерам: насколько модель отличается от оригинала (KL, MMLU) и сколько отказов.
+
+| Модель | Скачиваний | Q4 | Отказы | Отличие от оригинала | Вердикт |
+|---|---|---|---|---|---|
+| **[OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF](https://huggingface.co/OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF)** | 0,5 млн | UD-Q4_K_XL: 24,72 + 11,52 ГБ (n-граммы) = 36,2 ГБ | 2/208 (было 206/208) | KL к оригинальному UD-Q4_K_XL 0,046 / 0,058 (JA / EN); MMLU (все 14 042 вопроса) 81,51% против 81,58% | **выбор №1** |
+| [OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF) | 5,5 млн | Q4_K_M 36,0 ГБ (+ MTP 1,29 ГБ отдельно) | 1–2/100 (было 97–99/100) | MMLU (300 вопросов) 70,0% у Q4_K_M против 71,3% у BF16 той же модели; `ssm_*` оставлены в BF16 | запасной |
+| [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF) | 7,2 млн | AD-Q4_K_M 38,58 ГБ (2 файла) | 1/20 | KL к BF16 оригинала 0,105, совпадение топ-1 88,8% | больше по размеру, мало отказов в тесте (n=20) |
+| [synthetic0x/Qwen4-35B-A3B-Heretic-GGUF](https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF) | 3,1 млн | Q4_K_M 36 ГБ | 0/288 (V2) | автор пишет «не без потерь»: GPQA −4 п.п., **просела связность на русском** | не брать (нам важен русский) |
+| [nokeepai/Qwen4-35B-A3B-Unbound-GGUF](https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF) | 0,6 млн | Q4_K_M 23,2 + 14,1 ГБ | 0,2% | MMLU 77,67% — заметно ниже оригинала (81,58%) | не брать |
+| [dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF](https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF) | 1,0 млн | Q4_K_M 37,4 ГБ | — | метод не описан; лицензия не Apache | не брать |
+
+Почему Heretic-v3 от OS-Software:
+- самое подробное и крупное измерение порчи: полный MMLU почти не изменился (−0,07 п.п.), KL к оригиналу
+  того же квантования ~0,05;
+- **основные эксперты (routed experts) не тронуты** — бит в бит как у оригинала; правка только в выходных
+  проекциях внимания слоёв 18–39 и общего эксперта 27–39;
+- уже включает официальное обновление MTP от 07.12.2026 (MTP-слои тоже не тронуты) — можно ускорять
+  `--spec-type draft-mtp`;
+- квантование Unsloth Dynamic (UD-Q4_K_XL), то есть основа — самый проверенный вариант Qwen4.
+
+Оговорки: файлы очень свежие (v3 выложена 11.12.2026); автор мерил на английском и японском, русский
+не проверялся. Требуется llama.cpp с PR #33626 или новее (сборка `cbd1574` знает `qwen4exp` и `--ple`).
+Запуск — с первым файлом `-00001-of-00002.gguf`, второй (таблица n-грамм) подхватывается сам; оба файла
+должны лежать в одной папке. Ссылки — в разделе «Ссылки: карточки и скачивание».
+
+Что проверить у нас: перевод «Искр надежды» против эталона Qwen3.6 (абзацы #51, #76, оформление диалогов),
+отказы на жёстких сценах «Courageous», скорость с MTP и без, сколько видеопамяти занимает MTP.
+
+---
+
+## Ссылки: карточки и скачивание
+
+Прямые ссылки скачивания открываются в браузере или качаются командой
+`wget -c -P ~/models "<ссылка>"` (`-c` — докачка после обрыва). Размеры — на 11.12.2026.
+
+### Qwen3.6
+
+**Наша модель (ранняя версия llmfan46), точная копия по sha256** — карточка: https://huggingface.co/TopherAU/Qwen3.6-35B-A3B-uncensored-heretic-GGUF
+  (исходная модель автора: https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic)
+
+- Q4_K_M, 21,17 ГБ: https://huggingface.co/TopherAU/Qwen3.6-35B-A3B-uncensored-heretic-GGUF/resolve/main/Qwen3.6-35B-A3B-uncensored-heretic-Q4_K_M.gguf
+
+**llmfan46 heretic — обновлённая версия (с 29.05.2026)** — карточка: https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-GGUF
+
+- Q4_K_M, 21,23 ГБ: https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-GGUF/resolve/main/Qwen3.6-35B-A3B-uncensored-heretic-Q4_K_M.gguf
+
+**llmfan46 heretic Native-MTP-Preserved — следующий кандидат** — карточка: https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF
+
+- Q4_K_M, 21,78 ГБ: https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF/resolve/main/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q4_K_M.gguf
+- Q4_K_S, 20,43 ГБ (если не хватит места): https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-GGUF/resolve/main/Qwen3.6-35B-A3B-uncensored-heretic-Native-MTP-Preserved-Q4_K_S.gguf
+
+**HauhauCS Aggressive — запасной, если начнутся отказы** — карточка: https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive
+
+- Q4_K_P, 23,42 ГБ: https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive/resolve/main/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_P.gguf
+- Q4_K_M, 21,17 ГБ: https://huggingface.co/HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive/resolve/main/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive-Q4_K_M.gguf
+
+**huihui-ai abliterated (MTP)** — карточка: https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF
+
+- Q4_K, 21,71 ГБ: https://huggingface.co/huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF/resolve/main/Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf
+
+**Bahushruth abliterated-v4** — карточка: https://huggingface.co/Bahushruth/Qwen3.6-35B-A3B-abliterated-v4-GGUF
+  (карточка с описанием метода: https://huggingface.co/Bahushruth/Qwen3.6-35B-A3B-abliterated-v4)
+
+- Q4_K_M, 21,17 ГБ: https://huggingface.co/Bahushruth/Qwen3.6-35B-A3B-abliterated-v4-GGUF/resolve/main/Qwen3.6-35B-A3B-abliterated-v4-Q4_K_M.gguf
+
+### Qwen4 (у многофайловых моделей качать все части в одну папку, запускать с первой)
+
+**OS-Software Heretic-v3 — выбор №1 без цензуры** — карточка: https://huggingface.co/OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF
+
+- UD-Q4_K_XL, часть 1 (модель), 24,72 ГБ: https://huggingface.co/OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-Q4_K_XL-00001-of-00002.gguf
+- UD-Q4_K_XL, часть 2 (n-граммы), 11,52 ГБ: https://huggingface.co/OS-Software/Qwen4-35B-A3B-Uncensored-Heretic-v3-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Heretic-v3-UD-Q4_K_XL-00002-of-00002.gguf
+
+**OpenUncensored — запасной без цензуры** — карточка: https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF
+
+- Q4_K_M, 36,01 ГБ: https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf
+- MTP-черновик Q4_K_M, 1,29 ГБ (необязательно): https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf
+
+**unsloth — оригинал (с цензурой), самый популярный** — карточка: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF
+  (карточка оригинала: https://huggingface.co/Qwen/Qwen4-35B-A3B)
+
+- UD-Q4_K_M, часть 1, 23,66 ГБ: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
+- UD-Q4_K_M, часть 2 (n-граммы), 11,52 ГБ: https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf
+
+**ggml-org — официальная конвертация (с цензурой), без imatrix** — карточка: https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF
+
+- Q4_K_M, часть 1, 0,01 ГБ: https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
+- Q4_K_M, часть 2, 27,99 ГБ: https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf
+- Q4_K_M, часть 3, 4,90 ГБ: https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf
+- MTP Q4_0, 1,09 ГБ (необязательно): https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf
+
+**AtomicChat Uncensored** — карточка: https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF
+
+- AD-Q4_K_M, часть 1, 24,50 ГБ: https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf
+- AD-Q4_K_M, часть 2 (n-граммы), 14,08 ГБ: https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF/resolve/main/Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf
+
+**synthetic0x Heretic — не брать (просел русский)** — карточка: https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF
+
+- Q4_K_M, 36,01 ГБ: https://huggingface.co/synthetic0x/Qwen4-35B-A3B-Heretic-GGUF/resolve/main/Qwen4-35B-A3B-Heretic-Q4_K_M.gguf
+
+**nokeepai Unbound — не брать** — карточка: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF
+
+- Q4_K_M, часть 1, 23,23 ГБ: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF/resolve/main/Q4_K_M/Qwen4-35B-A3B-Unbound-Q4_K_M-00001-of-00002.gguf
+- Q4_K_M, часть 2, 14,08 ГБ: https://huggingface.co/nokeepai/Qwen4-35B-A3B-Unbound-GGUF/resolve/main/Q4_K_M/Qwen4-35B-A3B-Unbound-Q4_K_M-00002-of-00002.gguf
+
+**dealignai UNCENSORED — не брать** — карточка: https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF
+
+- Q4_K_M, 37,45 ГБ: https://huggingface.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf
+
+---
+
+## Сервер llama.cpp
+
+- Сборка: `cmake -B build -DGGML_CUDA=ON -DGGML_NATIVE=ON -DCMAKE_BUILD_TYPE=Release '-DCMAKE_BUILD_RPATH=$ORIGIN'`,
+  `cmake --build build -j 6 --target llama-server`. С `$ORIGIN` папку можно переносить.
+- С новых версий `--no-mmap` убран, вместо него `--load-mode none`.
+- Железо, на котором мерили: RTX 3060 12 ГБ, Ryzen 5 7500F (6 ядер), 32 ГБ RAM, NVMe.
+
+Выводы по параметрам:
+- `--threads` = числу физических ядер (6), а не потоков (12): +25% скорости.
+- `--n-cpu-moe N` без `--load-mode none`: скорость та же, но эксперты лежат в файловом кэше,
+  система может их вытеснить вместо того, чтобы убить сервер при нехватке памяти.
+- Кэш `q8_0`/`q4_0`: в новых версиях перед сжатием кэша автоматически применяется поворот Адамара
+  (часть идеи TurboQuant); полноценных типов TurboQuant в основном llama.cpp нет.
+- `repeat_penalty` для перевода вреден; booktr сам передаёт `repeat_penalty: 1.0`, `temperature` и `top_p`
+  в каждом запросе, поэтому эти настройки сервера на перевод не влияют.
+
+Основная команда для перевода:
+
+```bash
+~/programs/llama.cpp/build/bin/llama-server -m ~/models/Qwen3.6-35B-A3B-uncensored-heretic-Q4_K_M.gguf \
+  --host 0.0.0.0 --port 8085 --n-cpu-moe 22 -c 16384 --flash-attn on --threads 6 \
+  --jinja --cache-type-k q8_0 --cache-type-v q8_0 --parallel 1 --reasoning off --no-mmproj
+```
+
+## Как сравнить новую модель
+
+См. раздел «Как сравнить новую модель» в `books/baseline-qwen3.6-2026-12-11/README.md`:
+перевести «Искры надежды» с тем же словарём, прогнать `booktr check` и `metric.py`,
+сравнить абзацы #51 и #76 и замерить скорость на «Тяжёлом дне».
