@@ -14,12 +14,35 @@ from .llm import LLM, ContextOverflow
 from .segmenter import make_batches, split_sentences
 
 
+VOWEL_ENDINGS = set("аяоеёыийьуюэіїєaeiouy")
+
+
+def term_regex(src: str, inflected: bool) -> re.Pattern:
+    """Регулярка для поиска термина в тексте. Для языков со склонением ищем по основе:
+    «Наташа» найдёт «Наташи», «Наташей»; «Иван» — «Ивана», «Иваном»."""
+    first = src[:1]
+    # Первая буква — без учёта регистра: «Землянка» в начале предложения и «землянка» в середине
+    head = f"[{re.escape(first.upper())}{re.escape(first.lower())}]" if first.isalpha() else re.escape(first)
+    if not inflected:
+        return re.compile(r"(?<!\w)" + head + re.escape(src[1:]) + r"(?!\w)")
+    parts = []
+    for w in src.split():
+        if len(w) >= 4:
+            stem = w[:-1] if w[-1].lower() in VOWEL_ENDINGS else w
+            parts.append(re.escape(stem) + r"\w{0,3}")
+        else:
+            parts.append(re.escape(w))
+    pattern = r"\s+".join(parts)
+    if first.isalpha():
+        pattern = head + pattern[len(re.escape(first)):]
+    return re.compile(r"(?<!\w)" + pattern + r"(?!\w)")
+
+
 class Glossary:
-    def __init__(self, terms: list[dict] | None = None):
+    def __init__(self, terms: list[dict] | None = None, source_lang: str | None = None):
         self.terms = [t for t in (terms or []) if t.get("src") and t.get("tgt")]
-        self._patterns = [
-            (re.compile(r"(?<!\w)" + re.escape(t["src"]) + r"(?!\w)"), t) for t in self.terms
-        ]
+        inflected = (source_lang or "").lower() in config.INFLECTED_LANGS
+        self._patterns = [(term_regex(t["src"], inflected), t) for t in self.terms]
 
     @classmethod
     def load(cls, path) -> "Glossary":
@@ -27,7 +50,9 @@ class Glossary:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:
             raise ValueError(f"{path}: ошибка JSON в строке {e.lineno}, столбце {e.colno}: {e.msg}") from None
-        return cls(data.get("terms", data) if isinstance(data, dict) else data)
+        if isinstance(data, dict):
+            return cls(data.get("terms", []), data.get("source_lang"))
+        return cls(data)
 
     def save(self, path, src: str, tgt: str) -> None:
         data = {
@@ -106,7 +131,7 @@ def build(texts: list[str], llm: LLM, src: str, tgt: str, chunk_tokens: int) -> 
 
     terms = []
     for s, c in votes.items():
-        count = len(re.findall(r"(?<!\w)" + re.escape(s) + r"(?!\w)", full))
+        count = len(term_regex(s, src.lower() in config.INFLECTED_LANGS).findall(full))
         if count < 2:  # отсекаем выдуманное моделью и случайные слова
             continue
         terms.append({
@@ -116,7 +141,7 @@ def build(texts: list[str], llm: LLM, src: str, tgt: str, chunk_tokens: int) -> 
             "count": count,
         })
     terms.sort(key=lambda t: -t["count"])
-    return Glossary(harmonize(terms))
+    return Glossary(harmonize(terms), src)
 
 
 PERSON_NOTES = {"male", "female", "person", "man", "woman", "м", "ж", "м.", "ж."}

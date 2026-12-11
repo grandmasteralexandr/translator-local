@@ -27,6 +27,26 @@ LANG_NAMES = {
 }
 
 CYRILLIC_LANGS = {"ru", "uk", "be", "bg", "sr", "mk", "kk"}
+CJK_LANGS = {"zh", "ja", "ko"}
+# Языки, где имена склоняются (Наташа → Наташи, Наташей): словарь ищет термины по основе слова
+INFLECTED_LANGS = CYRILLIC_LANGS | {"pl", "cs", "sk", "sl", "hr", "lt", "lv"}
+
+
+def script_of(lang: str) -> str:
+    lang = lang.lower()
+    if lang in CYRILLIC_LANGS:
+        return "cyr"
+    if lang in CJK_LANGS:
+        return "cjk"
+    return "latin"
+
+
+def cyr_share(text: str) -> float | None:
+    """Доля кириллических букв среди всех букв; None — если букв нет."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return None
+    return sum(1 for c in letters if "\u0400" <= c <= "\u04ff") / len(letters)
 
 
 def lang_name(code: str) -> str:

@@ -14,6 +14,13 @@ LANG_RULES = {
         "- Keep ты/вы consistent with the relationship between characters; "
         "agree verbs and adjectives with each character's gender.\n"
     ),
+    "en": (
+        "- Use English typography: direct speech goes in double quotation marks “…” (nested: ‘…’). "
+        "Never start dialogue with a dash — convert dash-dialogue and «» / „“ quotes to English quotation marks "
+        "(— Привет, — сказал он. → “Hi,” he said.).\n"
+        "- Write idiomatic English with natural word order; do not calque the source syntax. "
+        "Transliterate names consistently and follow the glossary.\n"
+    ),
     "uk": (
         "- Use Ukrainian typography: «ялинки» for quotes; dialogue with em dashes (— Привіт, — сказав він.).\n"
         "- Keep ти/ви consistent; agree verbs with each character's gender.\n"

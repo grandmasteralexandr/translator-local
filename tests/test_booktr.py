@@ -285,6 +285,39 @@ XHTML11 = (b'<?xml version="1.0" encoding="%s"?>\n<!DOCTYPE html PUBLIC "-//W3C/
            b'<head><title>Chapter</title></head><body>%s</body></html>')
 
 
+class RuEnTests(unittest.TestCase):
+    def _tr(self, tmp):
+        return Translator(FakeLLM(), Cache(Path(tmp) / "c.sqlite", "ru", "en"), "ru", "en", 200)
+
+    def _seg(self, text):
+        return inline.extract(etree.fromstring(f"<p>{text}</p>"), lambda e: False)
+
+    def test_russian_reply_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = self._tr(tmp)
+            seg = self._seg("Он вошёл в комнату и сел у окна.")
+            self.assertFalse(tr.looks_ok(seg, "Он вошёл в комнату и сел у окна, конечно."))
+            self.assertTrue(tr.looks_ok(seg, "He walked into the room and sat by the window."))
+
+    def test_english_paragraph_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tr = self._tr(tmp)
+            self.assertTrue(tr.already_target(self._seg("To be or not to be, that is the question.")))
+            self.assertFalse(tr.already_target(self._seg("Он сказал: «OK».")))
+
+    def test_glossary_matches_inflected_names(self):
+        from booktr.glossary import Glossary
+        g = Glossary([{"src": "Наташа", "tgt": "Natasha"}, {"src": "Иван Петров", "tgt": "Ivan Petrov"}], "ru")
+        self.assertEqual([t[0] for t in g.for_text("Он ждал Наташу.")], ["Наташа"])
+        self.assertEqual([t[0] for t in g.for_text("Письмо от Ивана Петрова.")], ["Иван Петров"])
+        self.assertEqual(g.for_text("Наш дом."), [])
+        g2 = Glossary([{"src": "Землянка", "tgt": "the Earthling"}], "ru")
+        self.assertEqual(len(g2.for_text("Пока землянка говорила.")), 1)
+        self.assertEqual(len(g2.for_text("Он ждал землянку.")), 1)
+        en = Glossary([{"src": "John", "tgt": "Джон"}], "en")
+        self.assertEqual(en.for_text("Johnny came."), [])
+
+
 class EpubEdgeTests(unittest.TestCase):
     def _sources(self, body: bytes, enc=b"utf-8"):
         with tempfile.TemporaryDirectory() as tmp:

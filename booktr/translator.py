@@ -82,10 +82,19 @@ class Translator:
         name_like = sum(1 for w in WORD_RE.findall(src_plain) if w[0].islower()) <= 1
         if self.src != self.tgt and plain == src_plain:
             return name_like
-        if (self.tgt in config.CYRILLIC_LANGS and self.src not in config.CYRILLIC_LANGS
-                and len(src_plain) >= 15 and not CYR_RE.search(plain) and not name_like):
+        if len(src_plain) >= 15 and not name_like and self.still_in_source_script(plain):
             return False  # остался непереведённым
         return True
+
+    def still_in_source_script(self, text: str) -> bool:
+        """Перевод между кириллицей и латиницей, а текст всё ещё в письменности оригинала."""
+        s, t = config.script_of(self.src), config.script_of(self.tgt)
+        share = config.cyr_share(text)
+        if share is None or {s, t} != {"cyr", "latin"}:
+            return False
+        # → кириллица: достаточно, чтобы кириллица была (латинские имена кораблей и т.п. допустимы);
+        # → латиница: русского текста не должно быть больше половины
+        return share == 0 if t == "cyr" else share > 0.5
 
     def call(self, sources: list[str], context: list[str], strict: bool = False,
              temperature: float | None = None) -> str:
@@ -193,11 +202,16 @@ class Translator:
             self.warn(f"абзац переведён по частям, без форматирования: {seg.plain[:70]}…")
 
     def already_target(self, seg: Segment) -> bool:
-        """Абзац уже на языке перевода (например, реклама библиотеки) — не трогаем."""
-        if self.tgt not in config.CYRILLIC_LANGS or self.src in config.CYRILLIC_LANGS:
+        """Абзац уже в письменности перевода (реклама библиотеки, английский эпиграф в русской
+        книге при ru→en и т.п.) — не трогаем. Работает для пар кириллица ↔ латиница."""
+        s, t = config.script_of(self.src), config.script_of(self.tgt)
+        if {s, t} != {"cyr", "latin"}:
             return False
         letters = [c for c in seg.plain if c.isalpha()]
-        return bool(letters) and sum(1 for c in letters if CYR_RE.match(c)) > 0.6 * len(letters)
+        if len(letters) < 3:
+            return False
+        share = config.cyr_share(seg.plain)
+        return share > 0.6 if t == "cyr" else share < 0.05
 
     def run(self, segs: list[Segment], limit: int | None = None) -> None:
         index = {id(s): i for i, s in enumerate(segs)}
