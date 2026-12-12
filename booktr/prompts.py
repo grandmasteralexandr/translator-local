@@ -58,7 +58,8 @@ def translation_system(src: str, tgt: str) -> str:
 
 
 def translation_user(paragraphs: list[str], glossary: list[tuple[str, str, str]],
-                     context: list[str], strict_tags: bool = False) -> str:
+                     context: list[str], strict_tags: bool = False,
+                     tgt: str | None = None, foreign: list[str] | None = None) -> str:
     parts = []
     if glossary:
         lines = []
@@ -76,6 +77,11 @@ def translation_user(paragraphs: list[str], glossary: list[tuple[str, str, str]]
         if tags:
             parts.append("IMPORTANT: your translation must contain each of these tags exactly once, "
                          "around/at the matching words: " + ", ".join(tags) + ".")
+    if foreign and tgt:
+        # Повтор после «смешения языков»: модель оставила в переводе слова другого языка
+        words = ", ".join(dict.fromkeys(foreign))
+        parts.append(f"IMPORTANT: write the whole translation in {lang_name(tgt)} only. "
+                     f"A previous attempt left foreign words in the text ({words}) — translate them too.")
     return "\n\n".join(parts)
 
 

@@ -576,5 +576,101 @@ class EpubEdgeTests(unittest.TestCase):
         self.assertNotIn("<span>", ch)
 
 
+class ForeignWordsTests(unittest.TestCase):
+    """Смешение языков: «Чего вы надеетесьlearn от экипажа…» — повтор, иначе пометка mixed."""
+
+    LEAK = "[1] Он ещё ждал подтверждения, когда позади раздался холодный голос: чего вы надеетесь learn?"
+    CLEAN = "[1] Он ещё ждал подтверждения, когда позади раздался холодный голос: что вы надеетесь узнать?"
+
+    def test_detector(self):
+        from booktr.config import foreign_words
+        self.assertEqual(foreign_words("Чего вы надеетесьlearn от экипажа, руководство surely не доверило бы.",
+                                       "ru"), ["learn", "surely"])
+        self.assertEqual(foreign_words("Корабли флота, все вспомогательные.populateировали свои запасы сырья.", "ru"),
+                         ["populate"])
+        self.assertEqual(foreign_words("Спустя почти век войны мысль о pleasure-поездках казалась странной.", "ru"),
+                         ["pleasure"])
+        # имена и корабли с заглавной, сайты, почта — не ошибка; короткий/нерусский абзац не проверяем
+        self.assertEqual(foreign_words("Корабль Dauntless и iPhone капитана, сайт www.sfreviews.net, a@b.ru",
+                                       "ru"), [])
+        self.assertEqual(foreign_words("РУ He never knew John", "ru"), [])
+        # аббревиатуры, единицы после чисел, файлы, латинские обороты — тоже не ошибка
+        self.assertEqual(foreign_words("Капитан сказал, что NASA и USB-кабель на месте, скорость 60 mph, "
+                                       "3000 rpm, файл config.json, e-mail, и т.д., etc., это de facto так.",
+                                       "ru"), [])
+        self.assertEqual(foreign_words("The captain smiled and сказал nothing to the lieutenant.", "en"),
+                         ["сказал"])
+        self.assertEqual(foreign_words("Er sagte nichts und ging weg.", "de"), [])
+
+    def _run(self, replies, tmp, glossary=None):
+        from booktr.glossary import Glossary
+
+        class Scripted(FakeLLM):
+            def __init__(self):
+                super().__init__()
+                self.prompts = []
+
+            def chat(self, messages, max_tokens, temperature=None):
+                self.prompts.append(messages[-1]["content"])
+                return replies[min(len(self.prompts), len(replies)) - 1]
+
+        llm = Scripted()
+        cache = Cache(Path(tmp) / "c.sqlite", "en", "ru")
+        tr = Translator(llm, cache, "en", "ru", 200, Glossary(glossary or []))
+        seg = inline.extract(etree.fromstring(
+            "<p>He was still waiting when a cool voice asked: what do you hope to learn?</p>"), lambda e: False)
+        tr.translate_group([seg], [])
+        row = cache.db.execute("SELECT translation, status FROM tr").fetchone()
+        return llm, tr, row
+
+    def test_retry_with_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            llm, tr, row = self._run([self.LEAK, self.CLEAN], tmp)
+            self.assertEqual(row, (self.CLEAN[4:], "ok"))
+            self.assertIn("foreign words in the text (learn)", llm.prompts[1])
+            self.assertEqual(tr.warnings, 0)
+
+    def test_keeps_mixed_translation_instead_of_original(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            llm, tr, row = self._run([self.LEAK], tmp)
+            self.assertEqual(row, (self.LEAK[4:], "mixed"))
+            self.assertEqual(tr.warnings, 1)
+
+    def test_glossary_words_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            llm, tr, row = self._run([self.LEAK], tmp, [{"src": "learn", "tgt": "learn"}])
+            self.assertEqual(row[1], "ok")
+            self.assertEqual(len(llm.prompts), 1)
+
+    def test_check_reports_foreign(self):
+        from booktr.check import check_pair
+        probs = check_pair(3, "What do you hope to learn from the crew of a merchant ship?",
+                           "Чего вы надеетесь learn от экипажа торгового корабля?", None, None, "latin", "cyr")
+        self.assertEqual([p.kind for p in probs], ["foreign"])
+
+
+class CompareTests(unittest.TestCase):
+    def test_compare_folder_has_own_cache_and_shared_glossary(self):
+        import shutil
+        from unittest import mock
+        from booktr import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            books = Path(tmp) / "books"
+            books.mkdir()
+            shutil.copy(SAMPLES / "sample.fb2", books / "sample.fb2")
+            (books / "sample.ru.glossary.json").write_text('{"terms": []}', encoding="utf-8")
+            with mock.patch.object(cli, "BOOKS_DIR", books), \
+                    mock.patch.object(cli, "LLM", lambda *a, **k: FakeLLM()), \
+                    mock.patch.object(cli, "_batch_tokens", lambda v, llm: 200):
+                code = cli.main(["translate", str(books / "sample.fb2"), "--compare", "qwen4", "--no-pause"])
+                self.assertEqual(code, 0)
+                cdir = books / "compare" / "qwen4"
+                self.assertTrue((cdir / "sample.ru.fb2").exists())
+                self.assertTrue((cdir / "sample.ru.cache.sqlite").exists())
+                self.assertFalse((books / "sample.ru.cache.sqlite").exists())
+                self.assertFalse((cdir / "sample.ru.glossary.json").exists())
+                self.assertEqual(cli.main(["translate", "sample.fb2", "--compare", "../x", "--no-pause"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

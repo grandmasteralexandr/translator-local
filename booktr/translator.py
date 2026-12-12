@@ -96,11 +96,19 @@ class Translator:
         # → латиница: русского текста не должно быть больше половины
         return share == 0 if t == "cyr" else share > 0.5
 
+    def foreign(self, text: str) -> list[str]:
+        """Слова чужого языка внутри перевода (смешение языков), кроме тех, что есть в словаре."""
+        words = config.foreign_words(inline.strip_markers(text), self.tgt)
+        if words:
+            allowed = self.glossary.target_words()
+            words = [w for w in words if w.lower() not in allowed]
+        return words
+
     def call(self, sources: list[str], context: list[str], strict: bool = False,
-             temperature: float | None = None) -> str:
+             temperature: float | None = None, foreign: list[str] | None = None) -> str:
         joined = "\n".join(sources)
         user = prompts.translation_user(sources, self.glossary.for_text(inline.strip_markers(joined)),
-                                        context, strict_tags=strict)
+                                        context, strict_tags=strict, tgt=self.tgt, foreign=foreign)
         max_tokens = int(estimate_tokens(joined) * 2.5) + 300
         return self.llm.chat([{"role": "system", "content": self.system}, {"role": "user", "content": user}],
                              max_tokens=max_tokens, temperature=temperature)
@@ -135,7 +143,7 @@ class Translator:
                 continue
             bad = []
             for s, t in zip(segs, parsed):
-                if inline.check(t, s) and self.looks_ok(s, t):
+                if inline.check(t, s) and self.looks_ok(s, t) and not self.foreign(t):
                     self.cache.put(s.source, t)
                 else:
                     bad.append(s)
@@ -148,10 +156,12 @@ class Translator:
 
     def translate_one(self, seg: Segment, ctx: list[str]) -> None:
         last = None
+        mixed: tuple[str, list[str]] | None = None  # лучший перевод с чужими словами внутри
         for attempt in range(2):  # пакетная попытка уже была, здесь — ещё две
             try:
                 reply = self.call([seg.source], ctx, strict=attempt > 0,
-                                  temperature=None if attempt == 0 else 0.3)
+                                  temperature=None if attempt == 0 else 0.3,
+                                  foreign=mixed[1] if mixed else None)
             except ContextOverflow:
                 self.translate_huge(seg, ctx)
                 return
@@ -162,9 +172,20 @@ class Translator:
             if not self.looks_ok(seg, t):
                 continue
             if inline.check(t, seg):
-                self.cache.put(seg.source, t)
-                return
+                words = self.foreign(t)
+                if not words:
+                    self.cache.put(seg.source, t)
+                    return
+                if mixed is None or len(words) < len(mixed[1]):
+                    mixed = (t, words)
+                continue
             last = t
+        if mixed is not None:
+            # Лучше перевод с парой чужих слов, чем оригинал целиком; видно в booktr check
+            self.cache.put(seg.source, mixed[0], "mixed")
+            self.warn(f"в переводе остались слова другого языка ({', '.join(mixed[1][:5])}): "
+                      f"{seg.plain[:60]}…")
+            return
         if last is not None:
             self.cache.put(seg.source, inline.repair(last, seg), "repaired")
             self.warn(f"форматирование потеряно: {seg.plain[:70]}…")

@@ -63,6 +63,10 @@ class Glossary:
         }
         Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    def target_words(self) -> set[str]:
+        """Слова из переводов словаря (в нижнем регистре): их латиница в русском тексте — не ошибка."""
+        return {w.lower() for t in self.terms for w in re.findall(r"[^\W\d_]+", t["tgt"])}
+
     def for_text(self, text: str) -> list[tuple[str, str, str]]:
         found = [t for rx, t in self._patterns if rx.search(text)]
         found.sort(key=lambda t: -t.get("count", 0))

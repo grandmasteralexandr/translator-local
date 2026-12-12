@@ -61,6 +61,7 @@ KINDS = {
     "quotes": "русские кавычки «» „“ в английском тексте",
     "straight": "прямые кавычки \" вперемешку с типографскими “ ”",
     "markdown": "markdown-разметка (*звёздочки*) в тексте",
+    "foreign": "слова другого языка внутри перевода («надеетесь learn от…»)",
 }
 
 
@@ -214,6 +215,8 @@ def check_pair(i: int, s: str, d: str, prev_s: str | None, prev_d: str | None,
                 (dst_script == "cyr" and share == 0 and meaningful)
                 or (dst_script == "latin" and share > 0.5 and letters >= 4)):
             add("untranslated")
+        elif config.foreign_words(d, "ru" if dst_script == "cyr" else "en"):
+            add("foreign")
     elif meaningful and d == s:
         add("same")
     if len(s) >= 40:

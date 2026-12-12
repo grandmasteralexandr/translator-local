@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -94,6 +95,16 @@ def cmd_translate(args) -> int:
 
     book_path = _resolve_book(args.book)
     paths = _paths(book_path, args.to_lang)
+    if args.compare:
+        # Отдельная папка со своим кэшем: перевод другой моделью не смешивается с основным.
+        # Словарь — общий, рядом с книгой (его правили вручную).
+        if not re.fullmatch(r"[\w.-]+", args.compare):
+            raise ValueError(f"--compare: имя папки без пробелов и слешей, например qwen4 (дано: {args.compare})")
+        cdir = BOOKS_DIR / "compare" / args.compare
+        cdir.mkdir(parents=True, exist_ok=True)
+        paths["out"] = cdir / paths["out"].name
+        paths["cache"] = cdir / paths["cache"].name
+        print(f"Сравнение: перевод и кэш в {cdir}", file=sys.stderr)
     out = Path(args.out) if args.out else paths["out"]
     llm = LLM(args.url, temperature=args.temperature)
     batch_tokens = _batch_tokens(args.batch_tokens, llm)
@@ -163,6 +174,9 @@ def main(argv=None) -> int:
     t = sub.add_parser("translate", help="перевести книгу")
     common(t)
     t.add_argument("--out", help="куда сохранить (по умолчанию книга.ru.fb2)")
+    t.add_argument("--compare", metavar="ИМЯ",
+                   help="перевести в отдельную папку books/compare/ИМЯ/ со своим кэшем "
+                        "(для сравнения моделей); словарь берётся общий, рядом с книгой")
     t.add_argument("--no-glossary", action="store_true", help="не составлять и не использовать словарь")
     t.add_argument("--limit", type=int, help="перевести только N пакетов (для пробы)")
     t.add_argument("--edit-pass", action="store_true",

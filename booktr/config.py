@@ -1,4 +1,5 @@
 import os
+import re
 
 DEFAULT_URL = os.environ.get("BOOKTR_URL", "http://localhost:8085/v1/chat/completions")
 DEFAULT_FROM = os.environ.get("BOOKTR_FROM", "en")
@@ -50,6 +51,40 @@ def cyr_share(text: str) -> float | None:
     if not letters:
         return None
     return sum(1 for c in letters if "\u0400" <= c <= "\u04ff") / len(letters)
+
+
+_URL_RE = re.compile(r"\S+@\S+|https?://\S+|www\.\S+|\b[\w.-]+\.(?:com|org|net|ru|io|info)\b", re.I)
+# Границы — по буквам своей письменности («надеетесьlearn» тоже ловится). Не считаются словами:
+# единицы после числа («60 mph»), части имён файлов и кода («config.json», «e-mail», «snake_case»).
+_LATIN_WORD_RE = re.compile(
+    r"(?<![A-Za-z0-9_/\\])(?<![A-Za-z0-9][.-])(?<!\d )[a-z][a-z']{2,}(?![A-Za-z0-9_/\\]|[.-][A-Za-z0-9])")
+# Латинские обороты и сокращения, которые встречаются в русском тексте как есть
+ALLOWED_LATIN = {
+    "etc", "vs", "aka", "mph", "rpm", "kph", "fps", "dpi", "facto", "jure", "quo", "versa", "priori",
+    "posteriori", "hoc", "per", "alter", "ego", "cetera", "bona", "fide", "sic", "verbatim", "vice",
+}
+_CYR_WORD_RE = re.compile(r"(?<![А-Яа-яЁё])[а-яё]{3,}(?![А-Яа-яЁё])")
+
+
+def foreign_words(text: str, tgt: str) -> list[str]:
+    """Слова чужой письменности внутри перевода: «Чего вы надеетесь learn от экипажа…».
+
+    Только для пары кириллица ↔ латиница. Абзац должен быть в основном на языке перевода
+    (иначе это «непереведённый абзац» — другая проверка). Ищем слова со строчной буквы:
+    имена, названия кораблей и аббревиатуры пишутся с заглавной и допустимы.
+    """
+    script = script_of(tgt)
+    if script not in ("cyr", "latin"):
+        return []
+    text = _URL_RE.sub(" ", text)
+    letters = [c for c in text if c.isalpha()]
+    cyr = sum(1 for c in letters if "\u0400" <= c <= "\u04ff")
+    own = cyr if script == "cyr" else len(letters) - cyr
+    if own < 20 or own < 0.6 * len(letters):
+        return []
+    if script == "latin":
+        return _CYR_WORD_RE.findall(text)
+    return [w for w in _LATIN_WORD_RE.findall(text) if w not in ALLOWED_LATIN]
 
 
 def lang_name(code: str) -> str:

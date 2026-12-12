@@ -65,6 +65,8 @@ class Editor:
             return True
         if self.tr.tgt.lower() == "en" and any(q in edited and q not in draft for q in "«»„"):
             return False  # редактор «вернул» русские кавычки в английский текст
+        if len(self.tr.foreign(edited)) > len(self.tr.foreign(draft)):
+            return False  # редактор добавил слова другого языка
         ld, le = len(inline.strip_markers(draft)), len(inline.strip_markers(edited))
         if ld >= 20 and not (LENGTH_RANGE[0] <= le / ld <= LENGTH_RANGE[1]):
             return False
