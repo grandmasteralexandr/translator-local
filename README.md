@@ -467,7 +467,7 @@ booktr translate книга.fb2 --compare openrouter-deepseek --limit 3 \
 | Сервис | `--url` | `--model` |
 |---|---|---|
 | OpenRouter | `https://openrouter.ai/api/v1/chat/completions` | как в карточке модели на openrouter.ai, вида `автор/модель` |
-| OpenCode Zen | `https://opencode.ai/zen/v1/chat/completions` | как в списке моделей Zen |
+| OpenCode Zen | `https://opencode.ai/inference/openai/v1/chat/completions` | id из https://opencode.ai/docs/zen, например `deepseek-v4.1-flash` (бесплатные `*-free` работают только в самом OpenCode) |
 | DeepSeek | `https://api.deepseek.com/v1/chat/completions` | как в документации DeepSeek |
 
 Как это устроено:
