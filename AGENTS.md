@@ -44,6 +44,10 @@ booktr check X.fb2 X.ru.fb2                # read-only report: lost/extra/untran
   → `translate_one` retries with a hint, then keeps the best attempt with cache status `mixed`; also an editor
   rejection and a `check` kind `foreign`.
 - `--compare NAME`: output + cache in `books/compare/NAME/`, glossary shared — use it when testing another model.
+- Cloud providers (OpenAI-compatible: OpenRouter, OpenCode Zen, DeepSeek…): `--model` / `BOOKTR_MODEL`, key only via
+  `BOOKTR_API_KEY`. No key → always llama-server fields (proxies/Ollama ignore them). With a key, `LLM.is_cloud` =
+  `/props` doesn't answer as llama-server (5xx/network errors are re-probed); cloud batch = `config.BATCH_CLOUD`;
+  moderation refusals raise `Refused` (a `ContextOverflow`, so the batch splits instead of aborting). Optional feature — the local server stays the default.
 - `docs/MODELS.md` — tested/considered models, llama.cpp builds, server flags, speed and quality notes; update it when testing a model.
 - `cli.py` — commands; output paths next to the book (`X.ru.fb2`, `X.ru.glossary.json`, `X.ru.cache.sqlite`);
   bare file names are also looked up in `books/`; pause for glossary editing (TTY only, `--no-pause`).

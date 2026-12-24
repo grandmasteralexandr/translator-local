@@ -35,10 +35,23 @@ def _paths(book: Path, tgt: str):
     }
 
 
+def _make_llm(args) -> LLM:
+    llm = LLM(args.url, temperature=args.temperature, api_key=config.API_KEY, model=args.model)
+    if llm.is_cloud:
+        print(f"Облачный провайдер {llm.base}"
+              + (f", модель {llm.model}" if llm.model else " — модель не задана (--model или BOOKTR_MODEL)"),
+              file=sys.stderr)
+    return llm
+
+
 def _batch_tokens(value: str, llm: LLM) -> int:
     if value != "auto":
         return int(value)
     n_ctx = llm.n_ctx()
+    if not n_ctx and llm.is_cloud:
+        # Облачный провайдер: /props нет, контекст у таких моделей заведомо большой.
+        print(f"Провайдер не сообщает контекст, размер пакета {config.BATCH_CLOUD}", file=sys.stderr)
+        return config.BATCH_CLOUD
     if not n_ctx:
         print(f"Не удалось узнать контекст сервера, размер пакета {config.BATCH_FALLBACK}", file=sys.stderr)
         return config.BATCH_FALLBACK
@@ -82,7 +95,7 @@ def cmd_glossary(args) -> int:
     if out.exists() and not args.force:
         print(f"{out} уже существует (используйте --force для пересоздания)", file=sys.stderr)
         return 1
-    llm = LLM(args.url, temperature=args.temperature)
+    llm = _make_llm(args)
     book = open_book(book_path)
     _make_glossary(book, llm, args.from_lang, args.to_lang, out, _batch_tokens(args.batch_tokens, llm))
     print("Поправьте словарь, затем запустите: booktr translate " + str(book_path)
@@ -106,7 +119,7 @@ def cmd_translate(args) -> int:
         paths["cache"] = cdir / paths["cache"].name
         print(f"Сравнение: перевод и кэш в {cdir}", file=sys.stderr)
     out = Path(args.out) if args.out else paths["out"]
-    llm = LLM(args.url, temperature=args.temperature)
+    llm = _make_llm(args)
     batch_tokens = _batch_tokens(args.batch_tokens, llm)
 
     book = open_book(book_path)
@@ -166,6 +179,9 @@ def main(argv=None) -> int:
         sp.add_argument("--from", dest="from_lang", default=config.DEFAULT_FROM, help="язык оригинала (en)")
         sp.add_argument("--to", dest="to_lang", default=config.DEFAULT_TO, help="язык перевода (ru)")
         sp.add_argument("--url", default=config.DEFAULT_URL, help="адрес /v1/chat/completions")
+        sp.add_argument("--model", default=config.DEFAULT_MODEL,
+                        help="название модели у облачного провайдера (для llama-server не нужно); "
+                             "ключ — в переменной BOOKTR_API_KEY")
         sp.add_argument("--batch-tokens", default=config.DEFAULT_BATCH_TOKENS,
                         help="размер пакета в токенах исходника или auto (по контексту сервера)")
         sp.add_argument("--temperature", type=float, default=config.TEMPERATURE)

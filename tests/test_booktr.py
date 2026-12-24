@@ -28,6 +28,10 @@ class FakeLLM:
         self.calls = 0
         self.stats_tokens = 0
         self.stats_seconds = 0.0
+        self.is_llama_server = True
+        self.is_cloud = False
+        self.model = None
+        self.base = "http://fake"
 
     def chat(self, messages, max_tokens, temperature=None):
         self.calls += 1
@@ -256,6 +260,7 @@ class RobustnessTests(unittest.TestCase):
         from unittest import mock
         from booktr.llm import LLM
         llm = LLM("http://localhost:1/v1/chat/completions")
+        llm._props, llm._props_checked = {"default_generation_settings": {"n_ctx": 16384}}, True
         resp = mock.Mock(status_code=200, text="")
         resp.json.return_value = {"choices": [{"message": {"content": "[1] ok"}, "finish_reason": "stop"}]}
         with mock.patch.object(llm.session, "post", return_value=resp) as post:
@@ -263,6 +268,8 @@ class RobustnessTests(unittest.TestCase):
         payload = post.call_args.kwargs["json"]
         self.assertEqual(payload["repeat_penalty"], 1.0)
         self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertNotIn("model", payload)
+        self.assertNotIn("Authorization", llm.session.headers)
 
     def test_harmonize_only_people(self):
         from booktr.glossary import harmonize
@@ -647,6 +654,166 @@ class ForeignWordsTests(unittest.TestCase):
         probs = check_pair(3, "What do you hope to learn from the crew of a merchant ship?",
                            "Чего вы надеетесь learn от экипажа торгового корабля?", None, None, "latin", "cyr")
         self.assertEqual([p.kind for p in probs], ["foreign"])
+
+
+class ProviderTests(unittest.TestCase):
+    """Облачные провайдеры (OpenRouter, DeepSeek, OpenCode Zen…): OpenAI-совместимый API."""
+
+    def _ok(self):
+        from unittest import mock
+        resp = mock.Mock(status_code=200, text="", headers={})
+        resp.json.return_value = {"choices": [{"message": {"content": "[1] ok"}, "finish_reason": "stop"}]}
+        return resp
+
+    def _cloud(self):
+        from unittest import mock
+        import requests
+        from booktr.llm import LLM
+        llm = LLM("https://api.example.com/v1/chat/completions", api_key="sk-test", model="vendor/model")
+        not_found = mock.Mock(status_code=404)
+        not_found.raise_for_status.side_effect = requests.HTTPError("404")
+        with mock.patch.object(llm.session, "get", return_value=not_found):
+            self.assertFalse(llm.is_llama_server)
+            self.assertIsNone(llm.n_ctx())
+        return llm
+
+    def test_cloud_payload_standard_fields_key_and_model(self):
+        from unittest import mock
+        llm = self._cloud()
+        with mock.patch.object(llm.session, "post", return_value=self._ok()) as post:
+            self.assertEqual(llm.chat([{"role": "user", "content": "x"}], 10), "[1] ok")
+        payload = post.call_args.kwargs["json"]
+        self.assertEqual(payload["model"], "vendor/model")
+        self.assertNotIn("repeat_penalty", payload)
+        self.assertNotIn("chat_template_kwargs", payload)
+        self.assertEqual(llm.session.headers["Authorization"], "Bearer sk-test")
+
+    def test_rate_limit_retried(self):
+        from unittest import mock
+        llm = self._cloud()
+        limited = mock.Mock(status_code=429, text="rate limit", headers={"Retry-After": "1"})
+        with mock.patch.object(llm.session, "post", side_effect=[limited, self._ok()]), \
+                mock.patch("booktr.llm.time.sleep") as sleep:
+            self.assertEqual(llm.chat([{"role": "user", "content": "x"}], 10), "[1] ok")
+        sleep.assert_called_once_with(1)
+
+    def test_bad_key_clear_error(self):
+        from unittest import mock
+        from booktr.llm import LLMError
+        llm = self._cloud()
+        denied = mock.Mock(status_code=401, text="invalid api key", headers={})
+        with mock.patch.object(llm.session, "post", return_value=denied):
+            with self.assertRaisesRegex(LLMError, "BOOKTR_API_KEY"):
+                llm.chat([{"role": "user", "content": "x"}], 10)
+
+    def test_error_with_status_200(self):
+        from unittest import mock
+        from booktr.llm import LLMError
+        llm = self._cloud()
+        resp = mock.Mock(status_code=200, text="", headers={})
+        resp.json.return_value = {"error": {"message": "model not found"}}
+        with mock.patch.object(llm.session, "post", return_value=resp):
+            with self.assertRaisesRegex(LLMError, "model not found"):
+                llm.chat([{"role": "user", "content": "x"}], 10)
+
+    def _resp(self, code, body="", headers=None, json_body=None):
+        from unittest import mock
+        import requests
+        r = mock.Mock(status_code=code, text=body, headers=headers or {})
+        if code >= 400:
+            r.raise_for_status.side_effect = requests.HTTPError(str(code))
+        r.json.return_value = json_body if json_body is not None else {}
+        return r
+
+    def test_loading_server_is_rechecked(self):
+        """llama-server грузит модель (503) или ещё не запущен — не запоминаем «это не llama-server»."""
+        from unittest import mock
+        import requests
+        from booktr.llm import LLM
+        llm = LLM("http://localhost:1/v1/chat/completions", api_key="k")
+        up = self._resp(200, json_body={"default_generation_settings": {"n_ctx": 8192}})
+        with mock.patch.object(llm.session, "get",
+                               side_effect=[requests.ConnectionError(), self._resp(503, "Loading model"), up]):
+            self.assertFalse(llm.is_llama_server)
+            self.assertFalse(llm.is_llama_server)
+            self.assertTrue(llm.is_llama_server)
+            self.assertEqual(llm.n_ctx(), 8192)
+
+    def test_payload_rebuilt_after_server_comes_up(self):
+        from unittest import mock
+        import requests
+        from booktr.llm import LLM
+        llm = LLM("http://localhost:1/v1/chat/completions", api_key="k")
+        up = self._resp(200, json_body={"n_ctx": 8192})
+        with mock.patch.object(llm.session, "get", side_effect=[requests.ConnectionError(), up]), \
+                mock.patch.object(llm.session, "post", side_effect=[requests.ConnectionError(), self._ok()]) as post, \
+                mock.patch("booktr.llm.time.sleep"):
+            llm.chat([{"role": "user", "content": "x"}], 10)
+        self.assertNotIn("chat_template_kwargs", post.call_args_list[0].kwargs["json"])
+        self.assertIn("chat_template_kwargs", post.call_args_list[1].kwargs["json"])
+
+    def test_keyless_server_without_props_gets_llama_fields(self):
+        """Прокси (llama-swap) или Ollama без /props, без ключа — поля llama-server шлём, как раньше."""
+        from unittest import mock
+        from booktr import cli, config
+        from booktr.llm import LLM
+        llm = LLM("http://localhost:8080/v1/chat/completions", model="qwen3")
+        with mock.patch.object(llm.session, "get", return_value=self._resp(404)), \
+                mock.patch.object(llm.session, "post", return_value=self._ok()) as post:
+            llm.chat([{"role": "user", "content": "x"}], 10)
+            self.assertFalse(llm.is_cloud)
+            self.assertEqual(cli._batch_tokens("auto", llm), config.BATCH_FALLBACK)
+        self.assertEqual(post.call_args.kwargs["json"]["chat_template_kwargs"], {"enable_thinking": False})
+
+    def test_bad_retry_after_values(self):
+        from booktr.llm import _retry_after
+        self.assertEqual(_retry_after("-5", 7), 1)
+        self.assertEqual(_retry_after("inf", 7), 7)
+        self.assertEqual(_retry_after("nan", 7), 7)
+        self.assertEqual(_retry_after("Wed, 21 Oct 2026 07:28:00 GMT", 7), 7)
+        self.assertEqual(_retry_after(None, 7), 7)
+        self.assertEqual(_retry_after("99999", 7), 300)
+
+    def test_rate_limit_has_own_budget_and_clear_error(self):
+        from unittest import mock
+        from booktr.llm import LLMError
+        llm = self._cloud()
+        limited = self._resp(429, "rate limit", {"Retry-After": "1"})
+        with mock.patch.object(llm.session, "post", side_effect=[limited] * 10 + [self._ok()]), \
+                mock.patch("booktr.llm.time.sleep"):
+            self.assertEqual(llm.chat([{"role": "user", "content": "x"}], 10), "[1] ok")
+        with mock.patch.object(llm.session, "post", return_value=limited), \
+                mock.patch("booktr.llm.time.sleep"):
+            with self.assertRaisesRegex(LLMError, "лимит запросов"):
+                llm.chat([{"role": "user", "content": "x"}], 10)
+
+    def test_moderation_refusal_splits_instead_of_abort(self):
+        from unittest import mock
+        from booktr.llm import LLMError, Refused, ContextOverflow
+        llm = self._cloud()
+        flagged = self._resp(403, '{"error":{"message":"Input was flagged by moderation"}}')
+        with mock.patch.object(llm.session, "post", return_value=flagged):
+            with self.assertRaises(Refused):
+                llm.chat([{"role": "user", "content": "x"}], 10)
+        self.assertTrue(issubclass(Refused, ContextOverflow))
+        with mock.patch.object(llm.session, "post", return_value=self._resp(403, "insufficient credits")):
+            with self.assertRaisesRegex(LLMError, "insufficient credits") as cm:
+                llm.chat([{"role": "user", "content": "x"}], 10)
+            self.assertNotIsInstance(cm.exception, ContextOverflow)
+
+    def test_max_tokens_limit_becomes_overflow(self):
+        from unittest import mock
+        from booktr.llm import ContextOverflow
+        llm = self._cloud()
+        with mock.patch.object(llm.session, "post",
+                               return_value=self._resp(400, "max_tokens must be <= 4096")):
+            with self.assertRaises(ContextOverflow):
+                llm.chat([{"role": "user", "content": "x"}], 6000)
+
+    def test_cloud_batch_size(self):
+        from booktr import cli, config
+        llm = self._cloud()
+        self.assertEqual(cli._batch_tokens("auto", llm), config.BATCH_CLOUD)
 
 
 class CompareTests(unittest.TestCase):

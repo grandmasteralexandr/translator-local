@@ -5,6 +5,10 @@ DEFAULT_URL = os.environ.get("BOOKTR_URL", "http://localhost:8085/v1/chat/comple
 DEFAULT_FROM = os.environ.get("BOOKTR_FROM", "en")
 DEFAULT_TO = os.environ.get("BOOKTR_TO", "ru")
 DEFAULT_BATCH_TOKENS = os.environ.get("BOOKTR_BATCH_TOKENS", "auto")
+# Облачные провайдеры (OpenRouter, DeepSeek, OpenCode Zen и др. с OpenAI-совместимым API).
+# Ключ — только через переменную окружения, чтобы он не попадал в историю команд.
+API_KEY = os.environ.get("BOOKTR_API_KEY") or None
+DEFAULT_MODEL = os.environ.get("BOOKTR_MODEL") or None
 
 TEMPERATURE = 0.6
 TOP_P = 0.8
@@ -18,6 +22,7 @@ BATCH_CTX_SHARE = 0.18
 BATCH_MIN = 300
 BATCH_MAX = 3000
 BATCH_FALLBACK = 1200  # если n_ctx узнать не удалось
+BATCH_CLOUD = 2500  # облачный провайдер: контекст большой, но слишком крупные пакеты хуже по качеству
 
 CONTEXT_PARAGRAPHS = 3   # сколько предыдущих переведённых абзацев давать модели
 GLOSSARY_MAX_TERMS = 80  # максимум терминов словаря в одном запросе
