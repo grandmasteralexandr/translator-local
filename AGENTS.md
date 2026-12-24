@@ -68,5 +68,5 @@ booktr check X.fb2 X.ru.fb2                # read-only report: lost/extra/untran
    keep the JSON valid.
 3. Run `booktr translate <book> --no-pause` in the background (hours). Don't poll — wait for the completion notice.
    If your shell tool has a timeout, ask the user to run the translation in their own terminal.
-4. Run `booktr check <book> <translation>`; report its summary, the final translate line
-   (translated / untranslated / warnings) and 3–5 sample paragraphs.
+4. Run `booktr check <book> <translation>`; report its summary, the final translate lines
+   (translated / untranslated / warnings, plus the token and price lines — copy them as printed) and 3–5 sample paragraphs.
