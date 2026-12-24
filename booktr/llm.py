@@ -59,7 +59,9 @@ class LLM:
         self.session = requests.Session()
         if api_key:
             self.session.headers["Authorization"] = f"Bearer {api_key}"
-        self.stats_tokens = 0
+        self.stats_tokens = 0         # получено от модели (completion_tokens)
+        self.stats_prompt_tokens = 0  # отправлено модели (prompt_tokens)
+        self.stats_requests = 0
         self.stats_seconds = 0.0
         self._props: dict | None = None
         self._props_checked = False
@@ -172,7 +174,9 @@ class LLM:
                 raise LLMError(f"ответ без choices: {str(d)[:500]}")
             choice = d["choices"][0]
             usage = d.get("usage") or {}
-            self.stats_tokens += usage.get("completion_tokens", 0)
+            self.stats_tokens += usage.get("completion_tokens", 0) or 0
+            self.stats_prompt_tokens += usage.get("prompt_tokens", 0) or 0
+            self.stats_requests += 1
             self.stats_seconds += time.time() - t0
             if choice.get("finish_reason") == "length":
                 raise ContextOverflow("ответ обрезан по max_tokens")

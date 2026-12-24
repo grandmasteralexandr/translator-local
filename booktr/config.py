@@ -22,6 +22,12 @@ BATCH_CTX_SHARE = 0.18
 BATCH_MIN = 300
 BATCH_MAX = 3000
 BATCH_FALLBACK = 1200  # если n_ctx узнать не удалось
+# Пример цены для итоговой статистики: сколько стоил бы этот перевод у облачного провайдера.
+# По умолчанию — DeepSeek V4.1 Flash на OpenRouter (цена на 24.12.2026), $ за 1 млн токенов.
+# Свою цену можно задать переменными BOOKTR_PRICE_NAME / BOOKTR_PRICE_IN / BOOKTR_PRICE_OUT.
+PRICE_NAME = os.environ.get("BOOKTR_PRICE_NAME", "DeepSeek V4.1 Flash на OpenRouter")
+PRICE_IN = float(os.environ.get("BOOKTR_PRICE_IN", "0.30"))
+PRICE_OUT = float(os.environ.get("BOOKTR_PRICE_OUT", "1.20"))
 BATCH_CLOUD = 2500  # облачный провайдер: контекст большой, но слишком крупные пакеты хуже по качеству
 
 CONTEXT_PARAGRAPHS = 3   # сколько предыдущих переведённых абзацев давать модели

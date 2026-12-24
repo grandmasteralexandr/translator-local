@@ -27,6 +27,8 @@ class FakeLLM:
         self.drop_tags = drop_tags
         self.calls = 0
         self.stats_tokens = 0
+        self.stats_prompt_tokens = 0
+        self.stats_requests = 0
         self.stats_seconds = 0.0
         self.is_llama_server = True
         self.is_cloud = False
@@ -814,6 +816,35 @@ class ProviderTests(unittest.TestCase):
         from booktr import cli, config
         llm = self._cloud()
         self.assertEqual(cli._batch_tokens("auto", llm), config.BATCH_CLOUD)
+
+
+class UsageTests(unittest.TestCase):
+    def test_usage_counted_from_server_answers(self):
+        from unittest import mock
+        from booktr.llm import LLM
+        llm = LLM("http://localhost:1/v1/chat/completions")
+        resp = mock.Mock(status_code=200, text="", headers={})
+        resp.json.return_value = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                                  "usage": {"prompt_tokens": 1000, "completion_tokens": 400}}
+        with mock.patch.object(llm.session, "post", return_value=resp):
+            llm.chat([{"role": "user", "content": "x"}], 10)
+            llm.chat([{"role": "user", "content": "x"}], 10)
+        self.assertEqual((llm.stats_prompt_tokens, llm.stats_tokens, llm.stats_requests), (2000, 800, 2))
+
+    def test_report_local_hypothetical_and_cloud_actual(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from booktr import cli, config
+        llm = SimpleNamespace(stats_prompt_tokens=2_000_000, stats_tokens=1_000_000, stats_requests=500,
+                              is_cloud=False)
+        with mock.patch.object(config, "PRICE_IN", 0.30), mock.patch.object(config, "PRICE_OUT", 1.20):
+            local = cli._usage_report(llm)
+            self.assertIn("отправлено 2 000 000, получено 1 000 000", local)
+            self.assertIn("если бы переводили", local)
+            self.assertIn("$1.80", local)  # 2×0.30 + 1×1.20
+            llm.is_cloud = True
+            self.assertIn("стоимость", cli._usage_report(llm))
+        self.assertIn("кэша", cli._usage_report(SimpleNamespace(stats_requests=0)))
 
 
 class CompareTests(unittest.TestCase):

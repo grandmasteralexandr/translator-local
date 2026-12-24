@@ -44,6 +44,28 @@ def _make_llm(args) -> LLM:
     return llm
 
 
+def _usage_report(llm) -> str:
+    """Итог по токенам за этот запуск и цена: фактическая (облако) или «если бы» (локальная модель)."""
+    sent = getattr(llm, "stats_prompt_tokens", 0)
+    got = getattr(llm, "stats_tokens", 0)
+    requests_n = getattr(llm, "stats_requests", 0)
+    if not requests_n:
+        return "  токенов за этот запуск: 0 (всё взято из кэша)"
+    def n(x):
+        return f"{x:,}".replace(",", " ")
+    cost = sent / 1e6 * config.PRICE_IN + got / 1e6 * config.PRICE_OUT
+    money = f"${cost:.2f}" if cost >= 0.01 else f"${cost:.4f}"
+    lines = [f"  токенов за этот запуск: отправлено {n(sent)}, получено {n(got)}, всего {n(sent + got)} "
+             f"(запросов {n(requests_n)})"]
+    price = f"(${config.PRICE_IN:.2f} за 1 млн отправленных, ${config.PRICE_OUT:.2f} за 1 млн полученных)"
+    if getattr(llm, "is_cloud", False):
+        lines.append(f"  стоимость по цене {config.PRICE_NAME} {price}: ≈ {money}")
+    else:
+        lines.append(f"  если бы переводили через {config.PRICE_NAME} {price}: ≈ {money}"
+                     " (примерно: у другой модели токены считаются немного иначе)")
+    return "\n".join(lines)
+
+
 def _batch_tokens(value: str, llm: LLM) -> int:
     if value != "auto":
         return int(value)
@@ -100,6 +122,7 @@ def cmd_glossary(args) -> int:
     _make_glossary(book, llm, args.from_lang, args.to_lang, out, _batch_tokens(args.batch_tokens, llm))
     print("Поправьте словарь, затем запустите: booktr translate " + str(book_path)
           + (f" --glossary {out}" if args.glossary else ""), file=sys.stderr)
+    print(_usage_report(llm), file=sys.stderr)
     return 0
 
 
@@ -149,9 +172,11 @@ def cmd_translate(args) -> int:
     except KeyboardInterrupt:
         cache.close()
         print("\nОстановлено. Прогресс сохранён — запустите ту же команду, чтобы продолжить.", file=sys.stderr)
+        print(_usage_report(llm), file=sys.stderr)
         return 130
     except LLMError:
         cache.close()  # всё переведённое до ошибки сохраняется
+        print(_usage_report(llm), file=sys.stderr)
         raise
 
     applied, missing = (editor or tr).apply_all(segs)
@@ -161,6 +186,7 @@ def cmd_translate(args) -> int:
     print(f"\nГотово: {out}", file=sys.stderr)
     print(f"  переведено абзацев: {applied}, без перевода: {missing}, предупреждений: {tr.warnings}",
           file=sys.stderr)
+    print(_usage_report(llm), file=sys.stderr)
     return 0
 
 
